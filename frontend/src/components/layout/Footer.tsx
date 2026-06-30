@@ -1,130 +1,32 @@
-import React from 'react'
 import { Link } from 'react-router-dom'
 
 export function Footer() {
   return (
-    <footer className="mt-16 bg-white/30 dark:bg-slate-900/30 backdrop-blur-sm border-t border-gray-200 dark:border-gray-700">
-      <div className="container mx-auto px-6 py-8">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
+    <footer className="border-t border-slate-200 dark:border-slate-800/80 bg-white/50 dark:bg-slate-950/50 backdrop-blur-sm">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
           {/* Brand */}
-          <div className="col-span-1 md:col-span-2">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-8 h-8 bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg flex items-center justify-center">
-                <span className="text-white font-bold text-sm">RR</span>
-              </div>
-              <span className="text-xl font-bold gradient-text">
-                Research Rover
-              </span>
+          <div className="flex items-center gap-2.5">
+            <div className="w-6 h-6 rounded-md bg-gradient-to-br from-violet-600 to-indigo-600 flex items-center justify-center">
+              <span className="text-white font-bold text-xs">RR</span>
             </div>
-            <p className="text-gray-600 dark:text-gray-300 text-sm max-w-md">
-              Modern, AI-powered research paper discovery and analysis platform. 
-              Streamline your research workflow with intelligent search and analysis tools.
-            </p>
+            <span className="text-sm font-semibold gradient-text">Research Rover</span>
+            <span className="text-slate-400 dark:text-slate-600 text-xs hidden sm:inline">
+              — AI-powered academic research
+            </span>
           </div>
 
-          {/* Quick Links */}
-          <div>
-            <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-4">
-              Quick Links
-            </h3>
-            <ul className="space-y-2 text-sm">
-              <li>
-                <Link 
-                  to="/search" 
-                  className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  Search Papers
-                </Link>
-              </li>
-              <li>
-                <Link 
-                  to="/chat" 
-                  className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  AI Chat
-                </Link>
-              </li>
-              <li>
-                <Link 
-                  to="/analytics" 
-                  className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  Analytics
-                </Link>
-              </li>
-              <li>
-                <Link 
-                  to="/settings" 
-                  className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  Settings
-                </Link>
-              </li>
-            </ul>
-          </div>
+          {/* Links */}
+          <nav className="flex items-center gap-5 text-xs text-slate-500 dark:text-slate-500">
+            <Link to="/search"    className="hover:text-violet-600 dark:hover:text-violet-400 transition-colors">Search</Link>
+            <Link to="/chat"      className="hover:text-violet-600 dark:hover:text-violet-400 transition-colors">AI Chat</Link>
+            <Link to="/analytics" className="hover:text-violet-600 dark:hover:text-violet-400 transition-colors">Analytics</Link>
+            <Link to="/settings"  className="hover:text-violet-600 dark:hover:text-violet-400 transition-colors">Settings</Link>
+          </nav>
 
-          {/* Support */}
-          <div>
-            <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-4">
-              Support
-            </h3>
-            <ul className="space-y-2 text-sm">
-              <li>
-                <a 
-                  href="#" 
-                  className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  Documentation
-                </a>
-              </li>
-              <li>
-                <a 
-                  href="#" 
-                  className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  API Reference
-                </a>
-              </li>
-              <li>
-                <a 
-                  href="#" 
-                  className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  Help Center
-                </a>
-              </li>
-              <li>
-                <a 
-                  href="#" 
-                  className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  Contact Us
-                </a>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <div className="mt-8 pt-8 border-t border-gray-200 dark:border-gray-700">
-          <div className="flex flex-col md:flex-row justify-between items-center">
-            <p className="text-gray-600 dark:text-gray-300 text-sm">
-              © 2025 Research Rover. All rights reserved.
-            </p>
-            <div className="flex space-x-6 mt-4 md:mt-0">
-              <a 
-                href="#" 
-                className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 text-sm transition-colors"
-              >
-                Privacy Policy
-              </a>
-              <a 
-                href="#" 
-                className="text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 text-sm transition-colors"
-              >
-                Terms of Service
-              </a>
-            </div>
-          </div>
+          <p className="text-xs text-slate-400 dark:text-slate-600">
+            © {new Date().getFullYear()} Research Rover
+          </p>
         </div>
       </div>
     </footer>

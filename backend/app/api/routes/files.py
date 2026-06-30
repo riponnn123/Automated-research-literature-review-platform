@@ -2,10 +2,11 @@
 File management API routes
 """
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, UploadFile, File
 from fastapi.responses import FileResponse
 from typing import List, Optional
 import os
+import shutil
 import logging
 
 from app.models.schemas import (
@@ -27,7 +28,12 @@ async def download_file(
         # Sanitize filename
         filename = "_".join(filename.split("%20"))
         file_path = os.path.join(settings.DATA_FOLDER, filename)
-        
+
+        resolved_data_folder = os.path.realpath(settings.DATA_FOLDER)
+        resolved_file_path = os.path.realpath(file_path)
+        if not resolved_file_path.startswith(resolved_data_folder + os.sep):
+            raise HTTPException(status_code=400, detail="Invalid filename")
+
         if not os.path.exists(file_path):
             raise HTTPException(status_code=404, detail="File not found")
         
@@ -111,6 +117,43 @@ async def get_paginated_csv_data(
         logger.error(f"Error getting paginated CSV data: {e}")
         raise HTTPException(status_code=500, detail="Error processing CSV file")
 
+@router.post("/upload", response_model=FileInfo)
+async def upload_file(
+    file: UploadFile = File(...),
+    settings = Depends(get_settings)
+):
+    """Upload a CSV file to the data folder"""
+    try:
+        if not file.filename or not file.filename.lower().endswith('.csv'):
+            raise HTTPException(status_code=400, detail="Only CSV files are allowed")
+
+        safe_name = os.path.basename(file.filename)
+        file_path = os.path.join(settings.DATA_FOLDER, safe_name)
+
+        resolved_data_folder = os.path.realpath(settings.DATA_FOLDER)
+        resolved_file_path   = os.path.realpath(file_path)
+        if not resolved_file_path.startswith(resolved_data_folder + os.sep):
+            raise HTTPException(status_code=400, detail="Invalid filename")
+
+        os.makedirs(settings.DATA_FOLDER, exist_ok=True)
+        with open(file_path, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+
+        stat = os.stat(file_path)
+        return FileInfo(
+            filename=safe_name,
+            size=stat.st_size,
+            created_at=stat.st_ctime,
+            file_type=".csv"
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error uploading file: {e}")
+        raise HTTPException(status_code=500, detail="Failed to upload file")
+
+
 @router.get("/list", response_model=List[FileInfo])
 async def list_files(
     settings = Depends(get_settings)
@@ -146,10 +189,15 @@ async def delete_file(
     """Delete a file from the data folder"""
     try:
         file_path = os.path.join(settings.DATA_FOLDER, filename)
-        
+
+        resolved_data_folder = os.path.realpath(settings.DATA_FOLDER)
+        resolved_file_path = os.path.realpath(file_path)
+        if not resolved_file_path.startswith(resolved_data_folder + os.sep):
+            raise HTTPException(status_code=400, detail="Invalid filename")
+
         if not os.path.exists(file_path):
             raise HTTPException(status_code=404, detail="File not found")
-        
+
         os.remove(file_path)
         
         return SuccessResponse(

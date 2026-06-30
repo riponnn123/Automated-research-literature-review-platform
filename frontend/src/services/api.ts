@@ -158,6 +158,15 @@ export const filesApi = {
     return response.data
   },
 
+  upload: async (file: File): Promise<FileInfo> => {
+    const formData = new FormData()
+    formData.append('file', file)
+    const response: AxiosResponse<FileInfo> = await api.post('/files/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    return response.data
+  },
+
   delete: async (filename: string): Promise<{ message: string }> => {
     const response = await api.delete(`/files/${filename}`)
     return response.data
@@ -205,6 +214,51 @@ export const embeddingsApi = {
     total_files: number
   }> => {
     const response = await api.get(`/embeddings/${filename}/status`)
+    return response.data
+  },
+}
+
+// Analytics API
+export interface AnalyticsYearEntry   { year: string; count: number }
+export interface AnalyticsSourceEntry { source: string; count: number }
+export interface AnalyticsAuthorEntry { author: string; count: number }
+export interface AnalyticsKeywordEntry { keyword: string; count: number }
+export interface AnalyticsPaperRef    { title: string; year: string; doi: string; source: string }
+
+export interface AnalyticsKeywordPaperEntry {
+  keyword:     string
+  total_count: number
+  paper_count: number
+  papers:      AnalyticsPaperRef[]
+}
+
+export interface AnalyticsKeywordAnalysis {
+  unique_keywords:   number
+  total_occurrences: number
+  top_keywords:      AnalyticsKeywordEntry[]
+  from_nlp_report:   boolean
+}
+
+export interface AnalyticsResponse {
+  filename:            string
+  total_papers:        number
+  with_abstract:       number
+  with_keywords:       number
+  with_doi:            number
+  with_full_text:      number
+  avg_abstract_length: number
+  year_distribution:   AnalyticsYearEntry[]
+  source_distribution: AnalyticsSourceEntry[]
+  top_authors:         AnalyticsAuthorEntry[]
+  keyword_analysis:    AnalyticsKeywordAnalysis
+  keyword_paper_map:   AnalyticsKeywordPaperEntry[]
+  has_keyword_report:  boolean
+  has_paper_map:       boolean
+}
+
+export const analyticsApi = {
+  get: async (filename: string): Promise<AnalyticsResponse> => {
+    const response: AxiosResponse<AnalyticsResponse> = await api.get(`/analytics/${encodeURIComponent(filename)}`)
     return response.data
   },
 }

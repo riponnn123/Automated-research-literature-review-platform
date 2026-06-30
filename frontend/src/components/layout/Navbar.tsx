@@ -1,113 +1,119 @@
-import React from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { useTheme } from '@/components/theme-provider'
-import { 
-  MoonIcon, 
-  SunIcon, 
-  CogIcon,
-  BellIcon,
-  UserCircleIcon
-} from '@heroicons/react/24/outline'
+import { MoonIcon, SunIcon } from '@heroicons/react/24/outline'
 import { motion } from 'framer-motion'
+
+const NAV_LINKS = [
+  { label: 'Home',      to: '/' },
+  { label: 'Search',    to: '/search' },
+  { label: 'AI Chat',   to: '/chat' },
+  { label: 'Analytics', to: '/analytics' },
+]
 
 export function Navbar() {
   const { theme, setTheme } = useTheme()
   const location = useLocation()
 
-  const toggleTheme = () => {
-    setTheme(theme === 'dark' ? 'light' : 'dark')
-  }
-
   return (
-    <motion.nav 
-      initial={{ y: -100 }}
-      animate={{ y: 0 }}
-      className="fixed top-0 left-0 right-0 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-700"
+    <motion.header
+      initial={{ y: -64, opacity: 0 }}
+      animate={{ y: 0,   opacity: 1 }}
+      transition={{ duration: 0.4, ease: 'easeOut' }}
+      className="fixed top-0 left-0 right-0 z-50
+                 bg-white/80 dark:bg-slate-950/80
+                 backdrop-blur-xl
+                 border-b border-slate-200/80 dark:border-slate-800/80"
     >
-      <div className="px-6 py-4">
-        <div className="flex items-center justify-between">
-          {/* Logo */}
-          <Link to="/" className="flex items-center space-x-3">
-            <div className="w-8 h-8 bg-gradient-to-r from-blue-600 to-purple-600 rounded-lg flex items-center justify-center">
-              <span className="text-white font-bold text-sm">RR</span>
-            </div>
-            <span className="text-xl font-bold gradient-text">
-              Research Rover
-            </span>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+
+        {/* Logo */}
+        <Link to="/" className="flex items-center gap-2.5 group">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-violet-600 to-indigo-600
+                          flex items-center justify-center shadow-md shadow-violet-500/30
+                          group-hover:shadow-violet-500/50 transition-shadow duration-200">
+            <span className="text-white font-bold text-sm tracking-tight">RR</span>
+          </div>
+          <span className="text-base font-semibold gradient-text hidden sm:block">
+            Research Rover
+          </span>
+        </Link>
+
+        {/* Nav links */}
+        <nav className="hidden md:flex items-center gap-1">
+          {NAV_LINKS.map(({ label, to }) => {
+            const active = location.pathname === to
+            return (
+              <Link
+                key={to}
+                to={to}
+                className={`relative px-3.5 py-2 rounded-lg text-sm font-medium transition-colors duration-150
+                  ${active
+                    ? 'text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                  }`}
+              >
+                {label}
+                {active && (
+                  <motion.span
+                    layoutId="nav-pill"
+                    className="absolute inset-0 rounded-lg bg-violet-50 dark:bg-violet-900/20 -z-10"
+                    transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                  />
+                )}
+              </Link>
+            )
+          })}
+        </nav>
+
+        {/* Right actions */}
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            className="rounded-lg"
+            aria-label="Toggle theme"
+          >
+            {theme === 'dark'
+              ? <SunIcon  className="h-4.5 w-4.5" />
+              : <MoonIcon className="h-4.5 w-4.5" />
+            }
+          </Button>
+
+          <Link to="/settings">
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-lg text-xs font-medium border-slate-200 dark:border-slate-700"
+            >
+              Settings
+            </Button>
           </Link>
-
-          {/* Navigation Links */}
-          <div className="hidden md:flex items-center space-x-8">
-            <NavLink to="/" active={location.pathname === '/'}>
-              Home
-            </NavLink>
-            <NavLink to="/search" active={location.pathname === '/search'}>
-              Search
-            </NavLink>
-            <NavLink to="/chat" active={location.pathname === '/chat'}>
-              AI Chat
-            </NavLink>
-          </div>
-
-          {/* Right side actions */}
-          <div className="flex items-center space-x-4">
-            {/* Notifications */}
-            <Button variant="ghost" size="icon" className="relative">
-              <BellIcon className="h-5 w-5" />
-              <span className="absolute -top-1 -right-1 h-3 w-3 bg-red-500 rounded-full"></span>
-            </Button>
-
-            {/* Theme toggle */}
-            <Button variant="ghost" size="icon" onClick={toggleTheme}>
-              {theme === 'dark' ? (
-                <SunIcon className="h-5 w-5" />
-              ) : (
-                <MoonIcon className="h-5 w-5" />
-              )}
-            </Button>
-
-            {/* Settings */}
-            <Link to="/settings">
-              <Button variant="ghost" size="icon">
-                <CogIcon className="h-5 w-5" />
-              </Button>
-            </Link>
-
-            {/* User profile */}
-            <Button variant="ghost" size="icon">
-              <UserCircleIcon className="h-5 w-5" />
-            </Button>
-          </div>
         </div>
       </div>
-    </motion.nav>
-  )
-}
 
-interface NavLinkProps {
-  to: string
-  children: React.ReactNode
-  active?: boolean
-}
-
-function NavLink({ to, children, active }: NavLinkProps) {
-  return (
-    <Link
-      to={to}
-      className={`relative px-3 py-2 text-sm font-medium transition-colors ${
-        active
-          ? 'text-blue-600 dark:text-blue-400'
-          : 'text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400'
-      }`}
-    >
-      {children}
-      {active && (
-        <motion.div
-          layoutId="navbar-indicator"
-          className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-600 dark:bg-blue-400"
-        />
-      )}
-    </Link>
+      {/* Mobile nav */}
+      <div className="md:hidden border-t border-slate-200/60 dark:border-slate-800/60 bg-white/90 dark:bg-slate-950/90 backdrop-blur-xl">
+        <div className="flex items-center gap-1 px-4 py-2 overflow-x-auto scrollbar-hide">
+          {NAV_LINKS.map(({ label, to }) => {
+            const active = location.pathname === to
+            return (
+              <Link
+                key={to}
+                to={to}
+                className={`flex-shrink-0 px-3 py-1.5 rounded-md text-xs font-medium transition-colors
+                  ${active
+                    ? 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+              >
+                {label}
+              </Link>
+            )
+          })}
+        </div>
+      </div>
+    </motion.header>
   )
 }

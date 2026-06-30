@@ -101,3 +101,56 @@ class PaginatedResponse(BaseModel):
     current_page: int
     total_pages: int
     per_page: int
+
+
+# ── Analytics models ─────────────────────────────────────────────────
+
+class YearEntry(BaseModel):
+    year: str
+    count: int
+
+class SourceEntry(BaseModel):
+    source: str
+    count: int
+
+class AuthorEntry(BaseModel):
+    author: str
+    count: int
+
+class KeywordEntry(BaseModel):
+    keyword: str
+    count: int
+
+class PaperRef(BaseModel):
+    title: str
+    year: str
+    doi: str
+    source: str
+
+class KeywordPaperEntry(BaseModel):
+    keyword: str
+    total_count: int
+    paper_count: int
+    papers: List[PaperRef]
+
+class KeywordAnalysis(BaseModel):
+    unique_keywords: int
+    total_occurrences: int
+    top_keywords: List[KeywordEntry]
+    from_nlp_report: bool = False
+
+class AnalyticsResponse(BaseModel):
+    filename: str
+    total_papers: int
+    with_abstract: int
+    with_keywords: int
+    with_doi: int
+    with_full_text: int
+    avg_abstract_length: int
+    year_distribution: List[YearEntry]
+    source_distribution: List[SourceEntry]
+    top_authors: List[AuthorEntry]
+    keyword_analysis: KeywordAnalysis
+    keyword_paper_map: List[KeywordPaperEntry]
+    has_keyword_report: bool
+    has_paper_map: bool

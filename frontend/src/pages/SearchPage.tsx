@@ -1,833 +1,761 @@
-import React, { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { useState, useEffect } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   MagnifyingGlassIcon,
-  AdjustmentsHorizontalIcon,
   DocumentArrowDownIcon,
-  EyeIcon,
+  CpuChipIcon,
   CalendarIcon,
   TagIcon,
   LinkIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CpuChipIcon,
+  ArrowTopRightOnSquareIcon,
+  XMarkIcon,
+  BookOpenIcon,
+  SparklesIcon,
+  BeakerIcon,
 } from '@heroicons/react/24/outline'
-import type { Paper, SearchFilters } from '@/types'
+import type { Paper } from '@/types'
 import { searchApi, filesApi, embeddingsApi, type SearchRequest, type SearchProgress } from '@/services/api'
+import { useSearchContext } from '@/contexts/SearchContext'
 
+const EXAMPLE_QUERIES = [
+  'cancer immunotherapy',
+  'quantum computing applications',
+  'CRISPR gene editing',
+  'COVID-19 mRNA vaccines',
+  'deep learning NLP',
+  'Alzheimer disease biomarkers',
+]
+
+const SOURCES = [
+  { value: 'core',   label: 'CORE'   },
+  { value: 'pubmed', label: 'PubMed' },
+]
+
+const RESULT_COUNTS = [25, 50, 100]
+
+const PROGRESS_STEPS = ['Init', 'Query API', 'Process', 'Save', 'Done']
+
+/* ── Page ─────────────────────────────────────────────────────────── */
 export function SearchPage() {
-  const [query, setQuery] = useState('')
-  const [isLoading, setIsLoading] = useState(false)
-  const [allResults, setAllResults] = useState<Paper[]>([]) // Store all fetched results
-  const [displayedResults, setDisplayedResults] = useState<Paper[]>([]) // Results shown on current page
-  const [showFilters, setShowFilters] = useState(false)
-  const [csvFilename, setCsvFilename] = useState<string>('')
+  const {
+    query,            setQuery,
+    allResults,       setAllResults,
+    displayedResults, setDisplayedResults,
+    filters,          setFilters,
+    currentPage,      setCurrentPage,
+    totalResults,     setTotalResults,
+    totalPages,       setTotalPages,
+    perPage,          setPerPage,
+    csvFilename,      setCsvFilename,
+  } = useSearchContext()
+
+  const [isLoading, setIsLoading]           = useState(false)
   const [searchProgress, setSearchProgress] = useState<SearchProgress | null>(null)
-  const [error, setError] = useState<string>('')
-  const [filters, setFilters] = useState<SearchFilters>({
-    source: 'pubmed',
-    maxResults: 100,
-  })
+  const [error, setError]                   = useState<string>('')
+  const [showCustomMax, setShowCustomMax]   = useState(false)
+  const [customMaxInput, setCustomMaxInput] = useState('')
 
-  // Pagination state
-  const [currentPage, setCurrentPage] = useState(1)
-  const [totalResults, setTotalResults] = useState(0)
-  const [totalPages, setTotalPages] = useState(0)
-  const [perPage, setPerPage] = useState(10)
-
-  // PDF download state
-  const [isDownloadingPDFs, setIsDownloadingPDFs] = useState(false)
-  const [downloadProgress, setDownloadProgress] = useState(0)
-
-  // Update displayed results when page or perPage changes
+  /* ── Pagination ────────────────────────────────────────────────── */
   useEffect(() => {
-    if (allResults.length > 0) {
-      const startIdx = (currentPage - 1) * perPage
-      const endIdx = Math.min(startIdx + perPage, allResults.length)
-      setDisplayedResults(allResults.slice(startIdx, endIdx))
-
-      // Recalculate total pages
-      const newTotalPages = Math.ceil(allResults.length / perPage)
-      setTotalPages(newTotalPages)
-
-      // If current page is beyond new total pages, go to last page
-      if (currentPage > newTotalPages && newTotalPages > 0) {
-        setCurrentPage(newTotalPages)
-      }
-    }
+    if (allResults.length === 0) return
+    const start = (currentPage - 1) * perPage
+    setDisplayedResults(allResults.slice(start, start + perPage))
+    const pages = Math.ceil(allResults.length / perPage)
+    setTotalPages(pages)
+    if (currentPage > pages && pages > 0) setCurrentPage(pages)
   }, [allResults, currentPage, perPage])
 
-  // Poll for search progress
+  /* ── Progress polling ──────────────────────────────────────────── */
   useEffect(() => {
-    let interval: NodeJS.Timeout
-    if (isLoading) {
-      interval = setInterval(async () => {
-        try {
-          const progress = await searchApi.getProgress()
-          setSearchProgress(progress)
-          if (progress.status === 'completed' || progress.status === 'error') {
-            setIsLoading(false)
-            clearInterval(interval)
-          }
-        } catch (err) {
-          console.error('Error fetching progress:', err)
+    if (!isLoading) return
+    const id = setInterval(async () => {
+      try {
+        const p = await searchApi.getProgress()
+        setSearchProgress(p)
+        if (p.status === 'completed' || p.status === 'error') {
+          setIsLoading(false)
+          clearInterval(id)
         }
-      }, 1000)
-    }
-    return () => {
-      if (interval) clearInterval(interval)
-    }
+      } catch { /* ignore */ }
+    }, 800)
+    return () => clearInterval(id)
   }, [isLoading])
 
-  const handleSearch = async () => {
-    if (!query.trim()) return
-
+  /* ── Search ────────────────────────────────────────────────────── */
+  const handleSearch = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? query).trim()
+    if (!q) return
+    if (overrideQuery) setQuery(overrideQuery)
     setIsLoading(true)
     setError('')
     setAllResults([])
     setDisplayedResults([])
     setCurrentPage(1)
     setSearchProgress(null)
-
     try {
-      const searchRequest: SearchRequest = {
-        query: query.trim(),
+      const req: SearchRequest = {
+        query: q,
         page: 1,
-        per_page: filters.maxResults || 100, // Fetch all results at once
+        per_page: filters.maxResults || 100,
         max_results: filters.maxResults || 100,
         search_source: filters.source,
         ...(filters.startYear && { start_year: filters.startYear }),
-        ...(filters.endYear && { end_year: filters.endYear }),
+        ...(filters.endYear   && { end_year:   filters.endYear }),
       }
-
-      const response = await searchApi.search(searchRequest)
-
-      // Store all results for client-side pagination
-      setAllResults(response.results)
-      setCsvFilename(response.csv_filename)
-      // Use actual length of results received, not backend's total_results
-      setTotalResults(response.results.length)
-
-      // Calculate pagination based on current perPage setting
-      const newTotalPages = Math.ceil(response.results.length / perPage)
-      setTotalPages(newTotalPages)
-
-      // Set first page of results
-      const firstPageResults = response.results.slice(0, perPage)
-      setDisplayedResults(firstPageResults)
-
-      setIsLoading(false)
+      const res = await searchApi.search(req)
+      setAllResults(res.results)
+      setCsvFilename(res.csv_filename)
+      setTotalResults(res.results.length)
+      setTotalPages(Math.ceil(res.results.length / perPage))
+      setDisplayedResults(res.results.slice(0, perPage))
     } catch (err: any) {
-      setError(err.error || 'An error occurred during search')
+      setError(err.error || err.detail || 'An error occurred during search')
+    } finally {
       setIsLoading(false)
-    }
-  }
-
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleSearch()
-    }
-  }
-
-  const handlePageChange = (page: number) => {
-    if (page >= 1 && page <= totalPages && page !== currentPage) {
-      setCurrentPage(page)
-      // The useEffect will handle updating displayedResults
     }
   }
 
   const handleDownload = async () => {
     if (!csvFilename) return
-
     try {
       const blob = await filesApi.download(csvFilename)
-      const url = window.URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = csvFilename
-      document.body.appendChild(a)
-      a.click()
-      window.URL.revokeObjectURL(url)
-      document.body.removeChild(a)
-    } catch (err: any) {
-      setError(err.error || 'Failed to download file')
-    }
+      const url  = URL.createObjectURL(blob)
+      const a    = Object.assign(document.createElement('a'), { href: url, download: csvFilename })
+      document.body.appendChild(a); a.click()
+      URL.revokeObjectURL(url); a.remove()
+    } catch (err: any) { setError(err.error || 'Failed to download') }
   }
 
   const handleCreateEmbeddings = async () => {
     if (!csvFilename) return
-
     try {
-      setError('')
-      const response = await embeddingsApi.create(csvFilename)
-      // Show success message or redirect to chat
-      alert(`Embeddings creation started for ${csvFilename}. You can now use the chat feature!`)
-    } catch (err: any) {
-      setError(err.error || 'Failed to create embeddings')
-    }
+      await embeddingsApi.create(csvFilename)
+      alert(`Embeddings creation started for ${csvFilename}.`)
+    } catch (err: any) { setError(err.error || 'Failed to create embeddings') }
   }
 
-  const handleDownloadAllPDFs = async () => {
-    if (!allResults.length) return
-
-    setIsDownloadingPDFs(true)
-    setDownloadProgress(0)
-    setError('')
-
-    try {
-      let successCount = 0
-      let failCount = 0
-
-      for (let i = 0; i < allResults.length; i++) {
-        const paper = allResults[i]
-        setDownloadProgress(i + 1)
-
-        try {
-          if (paper.download_url) {
-            // Create a safe filename from the paper title
-            const safeTitle = paper.title
-              .replace(/[^a-zA-Z0-9\s\-_]/g, '') // Remove special characters
-              .replace(/\s+/g, '_') // Replace spaces with underscores
-              .substring(0, 100) // Limit length
-
-            const filename = `${safeTitle}_${paper.year || 'unknown'}.pdf`
-
-            // Try to download the PDF
-            const response = await fetch(paper.download_url, {
-              method: 'GET',
-              mode: 'cors',
-            })
-
-            if (response.ok) {
-              const blob = await response.blob()
-
-              // Check if it's actually a PDF
-              if (blob.type === 'application/pdf' || paper.download_url.toLowerCase().includes('.pdf')) {
-                const url = window.URL.createObjectURL(blob)
-                const a = document.createElement('a')
-                a.href = url
-                a.download = filename
-                document.body.appendChild(a)
-                a.click()
-                window.URL.revokeObjectURL(url)
-                document.body.removeChild(a)
-                successCount++
-              } else {
-                // If not a direct PDF, open in new tab
-                window.open(paper.download_url, '_blank')
-                successCount++
-              }
-            } else {
-              failCount++
-            }
-          } else {
-            failCount++
-          }
-
-          // Add a small delay to avoid overwhelming the browser
-          if (i < allResults.length - 1) {
-            await new Promise(resolve => setTimeout(resolve, 500))
-          }
-
-        } catch (err) {
-          console.error(`Failed to download paper: ${paper.title}`, err)
-          failCount++
-        }
-      }
-
-      // Show completion message
-      if (successCount > 0) {
-        alert(`Download completed! Successfully processed ${successCount} papers. ${failCount > 0 ? `${failCount} papers could not be downloaded.` : ''}`)
-      } else {
-        setError('No PDFs could be downloaded. The papers may not have direct PDF links available.')
-      }
-
-    } catch (err: any) {
-      setError('Failed to download PDFs: ' + (err.message || 'Unknown error'))
-    } finally {
-      setIsDownloadingPDFs(false)
-      setDownloadProgress(0)
-    }
-  }
+  const hasActiveFilters = filters.startYear || filters.endYear
 
   return (
-    <div className="space-y-8">
-      {/* Header */}
+    <div className="space-y-6 pb-8">
+
+      {/* ── Hero ─────────────────────────────────────────────────── */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="text-center"
+        initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
+        className="text-center pt-2"
       >
-        <h1 className="text-4xl font-bold gradient-text mb-4">
+        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full
+                        bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800
+                        shadow-sm text-xs font-medium mb-4">
+          <SparklesIcon className="w-3.5 h-3.5 text-violet-500" />
+          <span className="text-slate-500 dark:text-slate-400">
+            PubMed · CORE · Auto spell-correct · Relevance ranked
+          </span>
+        </div>
+        <h1 className="text-4xl sm:text-5xl font-bold gradient-text mb-3">
           Search Research Papers
         </h1>
-        <p className="text-lg text-gray-600 dark:text-gray-300 max-w-2xl mx-auto">
-          Discover millions of research papers from PubMed and other academic databases.
+        <p className="text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
+          Access millions of peer-reviewed papers across medicine, science, and technology.
         </p>
       </motion.div>
 
-      {/* Search Interface */}
+      {/* ── Command Center ────────────────────────────────────────── */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.2 }}
+        initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.08 }}
       >
-        <Card className="max-w-4xl mx-auto">
-          <CardContent className="p-6">
-            <div className="flex flex-col space-y-4">
-              {/* Search Bar */}
-              <div className="flex space-x-4">
-                <div className="flex-1 relative">
-                  <MagnifyingGlassIcon className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
-                  <Input
-                    placeholder="Enter your research query..."
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onKeyPress={handleKeyPress}
-                    className="pl-10 h-12 text-lg"
-                  />
+        {/* Gradient-border wrapper */}
+        <div className="relative rounded-2xl p-px
+                        bg-gradient-to-br from-violet-400/30 via-indigo-400/20 to-blue-400/30
+                        shadow-xl shadow-violet-500/5">
+          <div className="rounded-[15px] bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
+
+            {/* Search bar */}
+            <div className="flex gap-2 sm:gap-3">
+              <div className="relative flex-1">
+                <MagnifyingGlassIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5
+                                                text-slate-400 pointer-events-none z-10" />
+                <Input
+                  placeholder="e.g. cancer diagnosis using machine learning…"
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  onKeyDown={e => e.key === 'Enter' && handleSearch()}
+                  className="pl-11 h-12 text-base rounded-xl border-slate-200 dark:border-slate-700
+                             search-input-glow focus-visible:ring-0"
+                />
+              </div>
+              <Button
+                onClick={() => handleSearch()}
+                disabled={isLoading || !query.trim()}
+                variant="premium"
+                size="lg"
+                className="h-12 rounded-xl px-5 sm:px-7 shrink-0 gap-2 font-semibold"
+              >
+                {isLoading ? (
+                  <>
+                    <motion.span
+                      animate={{ rotate: 360 }}
+                      transition={{ repeat: Infinity, duration: 0.9, ease: 'linear' }}
+                      className="inline-block w-4 h-4 rounded-full border-2 border-white/40 border-t-white"
+                    />
+                    <span className="hidden sm:inline">Searching…</span>
+                  </>
+                ) : (
+                  <>
+                    <MagnifyingGlassIcon className="w-4 h-4" />
+                    <span className="hidden sm:inline">Search</span>
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {/* Always-visible filters */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3
+                            pt-4 border-t border-slate-100 dark:border-slate-800">
+
+              {/* Source toggle */}
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-medium text-slate-400 dark:text-slate-500 shrink-0">Source</span>
+                <div className="flex rounded-xl border border-slate-200 dark:border-slate-700
+                                bg-slate-50 dark:bg-slate-800/50 p-1 gap-1">
+                  {SOURCES.map(s => (
+                    <button
+                      key={s.value}
+                      onClick={() => setFilters(f => ({ ...f, source: s.value as any }))}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200
+                                  ${filters.source === s.value
+                                    ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm shadow-violet-500/20'
+                                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
                 </div>
-                <Button
-                  onClick={() => handleSearch()}
-                  disabled={isLoading || !query.trim()}
-                  size="lg"
-                  className="px-8 bg-gradient-to-r from-blue-600 to-purple-600 text-white hover:from-blue-700 hover:to-purple-700"
-                >
-                  {isLoading ? (
-                    <div className="loading-dots">Searching</div>
-                  ) : (
-                    <>
-                      <MagnifyingGlassIcon className="w-5 h-5 mr-2" />
-                      Search
-                    </>
-                  )}
-                </Button>
               </div>
 
-              {/* Filters Toggle */}
-              <div className="flex justify-between items-center">
-                <Button
-                  variant="ghost"
-                  onClick={() => setShowFilters(!showFilters)}
-                  className="text-sm"
-                >
-                  <AdjustmentsHorizontalIcon className="w-4 h-4 mr-2" />
-                  Advanced Filters
-                </Button>
+              {/* Year range */}
+              <div className="flex items-center gap-2">
+                <CalendarIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <Input
+                  type="number" placeholder="From"
+                  value={filters.startYear || ''}
+                  onChange={e => setFilters(f => ({ ...f, startYear: parseInt(e.target.value) || undefined }))}
+                  className="h-8 w-20 text-xs rounded-lg text-center"
+                />
+                <span className="text-slate-400 text-xs">—</span>
+                <Input
+                  type="number" placeholder="To"
+                  value={filters.endYear || ''}
+                  onChange={e => setFilters(f => ({ ...f, endYear: parseInt(e.target.value) || undefined }))}
+                  className="h-8 w-20 text-xs rounded-lg text-center"
+                />
+              </div>
 
-                {totalResults > 0 && (
-                  <div className="text-sm text-gray-600 dark:text-gray-300">
-                    Found {totalResults} papers total, showing {displayedResults.length} on page {currentPage} of {totalPages}
-                  </div>
+              {/* Max results */}
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-medium text-slate-400 dark:text-slate-500 shrink-0">Max</span>
+                <div className="flex rounded-xl border border-slate-200 dark:border-slate-700
+                                bg-slate-50 dark:bg-slate-800/50 p-1 gap-1">
+                  {RESULT_COUNTS.map(n => (
+                    <button
+                      key={n}
+                      onClick={() => { setFilters(f => ({ ...f, maxResults: n })); setShowCustomMax(false) }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200
+                                  ${filters.maxResults === n && !showCustomMax
+                                    ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm shadow-violet-500/20'
+                                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                  {/* Custom pill */}
+                  <button
+                    onClick={() => {
+                      setShowCustomMax(v => !v)
+                      setCustomMaxInput(
+                        !showCustomMax && !RESULT_COUNTS.includes(filters.maxResults ?? 0)
+                          ? String(filters.maxResults ?? '')
+                          : ''
+                      )
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-200
+                                ${showCustomMax || (!RESULT_COUNTS.includes(filters.maxResults ?? 0) && (filters.maxResults ?? 0) > 0)
+                                  ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm shadow-violet-500/20'
+                                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'}`}
+                  >
+                    Custom
+                  </button>
+                </div>
+
+                {/* Custom number input — slides in when Custom is active */}
+                <AnimatePresence>
+                  {showCustomMax && (
+                    <motion.div
+                      initial={{ opacity: 0, width: 0 }}
+                      animate={{ opacity: 1, width: 'auto' }}
+                      exit={{ opacity: 0, width: 0 }}
+                      transition={{ duration: 0.18 }}
+                      className="overflow-hidden"
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="e.g. 250"
+                        value={customMaxInput}
+                        onChange={e => setCustomMaxInput(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            const n = parseInt(customMaxInput)
+                            if (n > 0) { setFilters(f => ({ ...f, maxResults: n })); setShowCustomMax(false) }
+                          }
+                          if (e.key === 'Escape') setShowCustomMax(false)
+                        }}
+                        onBlur={() => {
+                          const n = parseInt(customMaxInput)
+                          if (n > 0) setFilters(f => ({ ...f, maxResults: n }))
+                          setShowCustomMax(false)
+                        }}
+                        autoFocus
+                        className="h-8 w-20 text-xs rounded-lg border border-violet-300 dark:border-violet-700
+                                   bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200
+                                   px-2 text-center
+                                   focus:outline-none focus:ring-2 focus:ring-violet-500/30"
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Show current custom value when input is closed */}
+                {!showCustomMax && !RESULT_COUNTS.includes(filters.maxResults ?? 0) && (filters.maxResults ?? 0) > 0 && (
+                  <span className="text-xs font-semibold text-violet-600 dark:text-violet-400">
+                    {filters.maxResults}
+                  </span>
                 )}
               </div>
 
-              {/* Advanced Filters */}
-              {showFilters && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="border-t pt-4 space-y-4"
-                >
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                    <div>
-                      <label className="block text-sm font-medium mb-2">Source</label>
-                      <select
-                        value={filters.source}
-                        onChange={(e) => setFilters({ ...filters, source: e.target.value as any })}
-                        className="w-full p-2 border rounded-md bg-background"
-                      >
-                        <option value="pubmed">PubMed</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium mb-2">
-                        Max Results
-                        <span className="text-xs text-gray-500 ml-1">(minimum 1)</span>
-                      </label>
-                      <Input
-                        type="number"
-                        placeholder="100"
-                        min="1"
-                        value={filters.maxResults || ''}
-                        onChange={(e) => {
-                          const value = e.target.value
-                          if (value === '') {
-                            setFilters({ ...filters, maxResults: undefined })
-                          } else {
-                            const numValue = parseInt(value)
-                            if (!isNaN(numValue) && numValue >= 1) {
-                              setFilters({ ...filters, maxResults: numValue })
-                            }
-                          }
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium mb-2">Start Year</label>
-                      <Input
-                        type="number"
-                        placeholder="YYYY"
-                        value={filters.startYear || ''}
-                        onChange={(e) => setFilters({ ...filters, startYear: parseInt(e.target.value) || undefined })}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-sm font-medium mb-2">End Year</label>
-                      <Input
-                        type="number"
-                        placeholder="YYYY"
-                        value={filters.endYear || ''}
-                        onChange={(e) => setFilters({ ...filters, endYear: parseInt(e.target.value) || undefined })}
-                      />
-                    </div>
-                  </div>
-                </motion.div>
-              )}
+              {/* Active filter chips */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {hasActiveFilters && (
+                  <button
+                    onClick={() => setFilters(f => ({ ...f, startYear: undefined, endYear: undefined }))}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs
+                               bg-violet-50 dark:bg-violet-900/20 text-violet-600 dark:text-violet-400
+                               border border-violet-200 dark:border-violet-800/50 hover:opacity-80 transition-opacity"
+                  >
+                    Clear years
+                    <XMarkIcon className="w-3 h-3" />
+                  </button>
+                )}
+                {totalResults > 0 && (
+                  <span className="ml-auto text-xs text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                    {totalResults} papers · p.{currentPage}/{totalPages}
+                  </span>
+                )}
+              </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </motion.div>
 
-      {/* Error Display */}
-      {error && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="max-w-4xl mx-auto"
-        >
-          <Card className="border-red-200 bg-red-50 dark:bg-red-900/20">
-            <CardContent className="p-4">
-              <div className="text-red-800 dark:text-red-200">
-                <strong>Error:</strong> {error}
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-      )}
+      {/* ── Error ──────────────────────────────────────────────────── */}
+      <AnimatePresence>
+        {error && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+            className="flex items-center gap-3 px-4 py-3 rounded-xl
+                       bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800
+                       text-rose-700 dark:text-rose-300 text-sm"
+          >
+            <XMarkIcon className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+            <button onClick={() => setError('')} className="ml-auto opacity-60 hover:opacity-100">
+              <XMarkIcon className="w-4 h-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Progress Display */}
-      {isLoading && searchProgress && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="max-w-4xl mx-auto"
-        >
-          <Card>
-            <CardContent className="p-6">
-              <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <span className="text-lg font-semibold">Search Progress</span>
-                  <span className="text-sm text-gray-600 bg-gray-100 dark:bg-gray-800 px-3 py-1 rounded-full">
-                    {Math.round(searchProgress.progress || 0)}%
-                  </span>
-                </div>
-
-                {/* Step Progress Indicator */}
-                <div className="relative">
-                  {/* Progress Line */}
-                  <div className="absolute top-6 left-6 right-6 h-1 bg-gray-200 dark:bg-gray-700 rounded-full">
-                    <div
-                      className="h-full bg-gradient-to-r from-blue-500 to-purple-500 rounded-full transition-all duration-500 ease-out"
-                      style={{ width: `${Math.min(100, Math.max(0, (searchProgress.progress || 0)))}%` }}
-                    />
-                  </div>
-
-                  {/* Progress Steps */}
-                  <div className="relative flex justify-between">
-                    {[
-                      { stage: 0, label: "Initialize", icon: "🚀" },
-                      { stage: 1, label: "Query API", icon: "🔍" },
-                      { stage: 2, label: "Process", icon: "⚙️" },
-                      { stage: 3, label: "Save Data", icon: "💾" },
-                      { stage: 4, label: "Complete", icon: "✅" }
-                    ].map((step, index) => {
-                      const isActive = (searchProgress.stage || 0) >= step.stage
-                      const isCurrent = (searchProgress.stage || 0) === step.stage
-                      const isCompleted = (searchProgress.stage || 0) > step.stage
-
-                      return (
-                        <div key={step.stage} className="flex flex-col items-center">
-                          {/* Step Circle */}
-                          <motion.div
-                            initial={{ scale: 0.8 }}
-                            animate={{
-                              scale: isCurrent ? 1.2 : 1,
-                              backgroundColor: isCompleted ? '#10b981' : isActive ? '#3b82f6' : '#e5e7eb'
-                            }}
-                            transition={{ duration: 0.3 }}
-                            className={`
-                              w-12 h-12 rounded-full flex items-center justify-center text-white font-bold text-lg
-                              shadow-lg border-4 border-white dark:border-gray-800
-                              ${isCompleted ? 'bg-green-500' : isActive ? 'bg-blue-500' : 'bg-gray-300'}
-                              ${isCurrent ? 'ring-4 ring-blue-200 dark:ring-blue-800' : ''}
-                            `}
-                          >
-                            {isCompleted ? '✓' : step.icon}
-                          </motion.div>
-
-                          {/* Step Label */}
-                          <span className={`
-                            mt-2 text-xs font-medium text-center
-                            ${isActive ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'}
-                          `}>
-                            {step.label}
-                          </span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                {/* Current Status */}
-                <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
-                  <div className="flex items-center space-x-3">
-                    <div className="flex-shrink-0">
-                      {searchProgress.status === 'error' ? (
-                        <div className="w-8 h-8 bg-red-500 rounded-full flex items-center justify-center">
-                          <span className="text-white text-sm">❌</span>
-                        </div>
-                      ) : (
-                        <div className="w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center">
-                          <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                        </div>
-                      )}
+      {/* ── Progress ───────────────────────────────────────────────── */}
+      <AnimatePresence>
+        {isLoading && searchProgress && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+            <div className="premium-card p-5">
+              <div className="flex items-center justify-between mb-4">
+                {PROGRESS_STEPS.map((s, i) => {
+                  const done   = (searchProgress.stage ?? 0) > i
+                  const active = (searchProgress.stage ?? 0) === i
+                  return (
+                    <div key={s} className="flex flex-col items-center gap-1 flex-1">
+                      <div className={`w-7 h-7 rounded-full flex items-center justify-center
+                                       text-[11px] font-bold transition-all duration-300
+                                       ${done   ? 'bg-emerald-500 text-white'
+                                                : active ? 'bg-gradient-to-br from-violet-600 to-indigo-600 text-white ring-4 ring-violet-200 dark:ring-violet-900/50'
+                                                         : 'bg-slate-100 dark:bg-slate-800 text-slate-400'}`}>
+                        {done ? '✓' : i + 1}
+                      </div>
+                      <span className={`text-[10px] hidden sm:block font-medium
+                                        ${active ? 'text-violet-600 dark:text-violet-400' : 'text-slate-400'}`}>
+                        {s}
+                      </span>
                     </div>
-                    <div className="flex-1">
-                      <p className="text-sm font-medium text-blue-900 dark:text-blue-100">
-                        {searchProgress.message}
-                      </p>
-                      {searchProgress.current_source && (
-                        <p className="text-xs text-blue-600 dark:text-blue-400 mt-1">
-                          Source: {searchProgress.current_source}
-                        </p>
-                      )}
+                  )
+                })}
+              </div>
+              <div className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden mb-3">
+                <motion.div
+                  className="h-full bg-gradient-to-r from-violet-500 to-indigo-500 rounded-full"
+                  initial={{ width: '0%' }}
+                  animate={{ width: `${searchProgress.progress ?? 0}%` }}
+                  transition={{ duration: 0.4 }}
+                />
+              </div>
+              <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+                <div className="w-3.5 h-3.5 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
+                <span>{searchProgress.message}</span>
+                <span className="ml-auto text-xs font-semibold text-violet-600 dark:text-violet-400">
+                  {searchProgress.progress ?? 0}%
+                </span>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── Skeleton loading ──────────────────────────────────────── */}
+      <AnimatePresence>
+        {isLoading && allResults.length === 0 && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-3">
+            {[...Array(5)].map((_, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.07 }}
+                className="premium-card p-5"
+              >
+                <div className="flex gap-4">
+                  <div className="skeleton w-8 h-8 rounded-xl flex-shrink-0" />
+                  <div className="flex-1 space-y-3">
+                    <div className="skeleton h-4 w-4/5" />
+                    <div className="flex gap-3">
+                      <div className="skeleton h-3 w-24" />
+                      <div className="skeleton h-3 w-16" />
+                      <div className="skeleton h-3 w-12" />
+                    </div>
+                    <div className="skeleton h-3 w-full" />
+                    <div className="skeleton h-3 w-5/6" />
+                    <div className="flex gap-2">
+                      <div className="skeleton h-5 w-16 rounded-full" />
+                      <div className="skeleton h-5 w-20 rounded-full" />
+                      <div className="skeleton h-5 w-14 rounded-full" />
                     </div>
                   </div>
                 </div>
-              </div>
-            </CardContent>
-          </Card>
-        </motion.div>
-      )}
+              </motion.div>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Results */}
+      {/* ── Results ────────────────────────────────────────────────── */}
       {displayedResults.length > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-          className="space-y-6"
-        >
-          <div className="flex justify-between items-center">
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-              Search Results
-            </h2>
-            <div className="flex space-x-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleDownload}
-                disabled={!csvFilename}
-              >
-                <DocumentArrowDownIcon className="w-4 h-4 mr-2" />
-                Export References
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">Results</span>
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium
+                               bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300">
+                {totalResults} papers
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium
+                               bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                {filters.source === 'core' ? 'CORE' : 'PubMed'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={handleDownload}
+                      disabled={!csvFilename} className="gap-1.5 h-8 text-xs">
+                <DocumentArrowDownIcon className="w-3.5 h-3.5" />
+                Export CSV
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => handleCreateEmbeddings()}
-                disabled={!csvFilename}
-              >
-                <CpuChipIcon className="w-4 h-4 mr-2" />
-                Create Embeddings
+              <Button variant="outline" size="sm" onClick={handleCreateEmbeddings}
+                      disabled={!csvFilename} className="gap-1.5 h-8 text-xs">
+                <CpuChipIcon className="w-3.5 h-3.5" />
+                Embed for AI
               </Button>
-              {/* <Button
-                variant="outline"
-                size="sm"
-                onClick={handleDownloadAllPDFs}
-                disabled={!allResults.length || isDownloadingPDFs}
-              >
-                <DocumentArrowDownIcon className="w-4 h-4 mr-2" />
-                {isDownloadingPDFs ? `Downloading... (${downloadProgress}/${totalResults})` : `Download All PDFs (${totalResults})`}
-              </Button> */}
             </div>
           </div>
 
-          <div className="grid gap-6">
-            {displayedResults.map((paper, index) => (
+          {/* Cards */}
+          <div className="space-y-2.5">
+            {displayedResults.map((paper, idx) => (
               <motion.div
-                key={index}
-                initial={{ opacity: 0, y: 20 }}
+                key={idx}
+                initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.6 + index * 0.1 }}
+                transition={{ delay: idx * 0.04 }}
               >
-                <PaperCard paper={paper} />
+                <PaperCard paper={paper} index={(currentPage - 1) * perPage + idx + 1} />
               </motion.div>
             ))}
           </div>
 
-          {/* Results per page selector */}
-          {displayedResults.length > 0 && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.7 }}
-              className="flex justify-center items-center space-x-4 mt-6"
-            >
-              <label className="text-sm font-medium">Results per page:</label>
-              <select
-                value={perPage}
-                onChange={(e) => {
-                  const newPerPage = parseInt(e.target.value)
-                  setPerPage(newPerPage)
-                  setCurrentPage(1) // Reset to first page with new per-page value
-                  // The useEffect will handle updating displayedResults and totalPages
-                }}
-                className="p-1 border rounded-md bg-background text-sm"
-                disabled={isLoading}
-              >
-                <option value={5}>5</option>
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-                <option value={200}>200</option>
-                <option value={500}>500</option>
-                <option value={1000}>1000</option>
-              </select>
-            </motion.div>
-          )}
+          {/* Pagination + Per-page */}
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span>Per page</span>
+              <div className="flex rounded-xl border border-slate-200 dark:border-slate-700
+                              bg-slate-50 dark:bg-slate-800/50 p-0.5 gap-0.5">
+                {[5, 10, 20, 50].map(n => (
+                  <button
+                    key={n}
+                    onClick={() => { setPerPage(n); setCurrentPage(1) }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all
+                                ${perPage === n
+                                  ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 shadow-sm'
+                                  : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300'}`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-          {/* Pagination Controls */}
-          {totalPages > 1 && (
-            <motion.div
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.8 }}
-              className="flex justify-center items-center space-x-2 mt-4"
-            >
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => handlePageChange(currentPage - 1)}
-                disabled={currentPage <= 1 || isLoading}
-              >
-                <ChevronLeftIcon className="w-4 h-4 mr-1" />
-                Previous
-              </Button>
-
-              <div className="flex space-x-1">
-                {/* Show page numbers */}
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1">
+                <Button variant="outline" size="sm"
+                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  disabled={currentPage <= 1}
+                  className="h-8 w-8 p-0 rounded-xl">
+                  <ChevronLeftIcon className="w-4 h-4" />
+                </Button>
                 {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-                  let pageNum;
-                  if (totalPages <= 7) {
-                    pageNum = i + 1;
-                  } else if (currentPage <= 4) {
-                    pageNum = i + 1;
-                  } else if (currentPage >= totalPages - 3) {
-                    pageNum = totalPages - 6 + i;
-                  } else {
-                    pageNum = currentPage - 3 + i;
-                  }
-
+                  const start = Math.max(1, Math.min(currentPage - 3, totalPages - 6))
+                  const pg = start + i
+                  if (pg > totalPages) return null
                   return (
-                    <Button
-                      key={pageNum}
-                      variant={currentPage === pageNum ? "default" : "outline"}
-                      size="sm"
-                      onClick={() => handlePageChange(pageNum)}
-                      disabled={isLoading}
-                      className="w-10"
-                    >
-                      {pageNum}
+                    <Button key={pg} size="sm"
+                      variant={currentPage === pg ? 'premium' : 'outline'}
+                      onClick={() => setCurrentPage(pg)}
+                      className="h-8 w-8 p-0 rounded-xl text-xs">
+                      {pg}
                     </Button>
-                  );
+                  )
                 })}
+                <Button variant="outline" size="sm"
+                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  disabled={currentPage >= totalPages}
+                  className="h-8 w-8 p-0 rounded-xl">
+                  <ChevronRightIcon className="w-4 h-4" />
+                </Button>
               </div>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => handlePageChange(currentPage + 1)}
-                disabled={currentPage >= totalPages || isLoading}
-              >
-                Next
-                <ChevronRightIcon className="w-4 h-4 ml-1" />
-              </Button>
-
-              <div className="ml-4 text-sm text-gray-600 dark:text-gray-300">
-                Page {currentPage} of {totalPages}
-              </div>
-            </motion.div>
-          )}
+            )}
+          </div>
         </motion.div>
       )}
 
-      {/* Empty State */}
-      {!isLoading && displayedResults.length === 0 && allResults.length === 0 && query && (
+      {/* ── Initial state (no search yet) ────────────────────────── */}
+      {!isLoading && allResults.length === 0 && !query && (
         <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
+          initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
           className="text-center py-12"
         >
-          <MagnifyingGlassIcon className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-            No results found
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-violet-100 to-indigo-100
+                          dark:from-violet-900/30 dark:to-indigo-900/30
+                          flex items-center justify-center mx-auto mb-5
+                          border border-violet-200/60 dark:border-violet-700/30">
+            <BeakerIcon className="w-8 h-8 text-violet-500" />
+          </div>
+          <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100 mb-1.5">
+            Start your research
           </h3>
-          <p className="text-gray-600 dark:text-gray-300">
-            Try adjusting your search terms or filters.
+          <p className="text-sm text-slate-400 dark:text-slate-500 mb-6">
+            Try one of these popular topics to get started
           </p>
+          <div className="flex flex-wrap gap-2 justify-center max-w-lg mx-auto">
+            {EXAMPLE_QUERIES.map(q => (
+              <motion.button
+                key={q}
+                onClick={() => handleSearch(q)}
+                whileHover={{ scale: 1.04 }}
+                whileTap={{ scale: 0.97 }}
+                className="px-3.5 py-1.5 rounded-full text-sm
+                           border border-slate-200 dark:border-slate-700
+                           bg-white dark:bg-slate-900
+                           text-slate-600 dark:text-slate-300
+                           hover:border-violet-300 dark:hover:border-violet-700
+                           hover:text-violet-600 dark:hover:text-violet-400
+                           hover:bg-violet-50/50 dark:hover:bg-violet-900/20
+                           transition-all duration-150 shadow-sm"
+              >
+                {q}
+              </motion.button>
+            ))}
+          </div>
         </motion.div>
       )}
+
+      {/* ── Empty state (searched, no results) ───────────────────── */}
+      {!isLoading && allResults.length === 0 && query && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-14">
+          <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-slate-800
+                          flex items-center justify-center mx-auto mb-4">
+            <BookOpenIcon className="w-8 h-8 text-slate-400" />
+          </div>
+          <h3 className="text-base font-semibold text-slate-800 dark:text-slate-100 mb-1.5">
+            No papers found
+          </h3>
+          <p className="text-sm text-slate-400 dark:text-slate-500 mb-4">
+            Try rephrasing your query, widening the year range, or switching between CORE and PubMed.
+          </p>
+          <Button variant="outline" size="sm" onClick={() => setQuery('')} className="gap-1.5">
+            <XMarkIcon className="w-3.5 h-3.5" />
+            Clear search
+          </Button>
+        </motion.div>
+      )}
+
     </div>
   )
 }
 
-interface PaperCardProps {
-  paper: Paper
-}
+/* ── PaperCard ─────────────────────────────────────────────────────── */
+function PaperCard({ paper, index }: { paper: Paper; index: number }) {
+  const [expanded, setExpanded] = useState(false)
 
-function PaperCard({ paper }: PaperCardProps) {
-  const handleDownloadPaper = async () => {
-    if (!paper.download_url) return
-
-    try {
-      // Create a safe filename from the paper title
-      const safeTitle = paper.title
-        .replace(/[^a-zA-Z0-9\s\-_]/g, '') // Remove special characters
-        .replace(/\s+/g, '_') // Replace spaces with underscores
-        .substring(0, 100) // Limit length
-
-      const filename = `${safeTitle}_${paper.year || 'unknown'}.pdf`
-
-      // Try to download the PDF
-      const response = await fetch(paper.download_url, {
-        method: 'GET',
-        mode: 'cors',
-      })
-
-      if (response.ok) {
-        const blob = await response.blob()
-
-        // Check if it's actually a PDF
-        if (blob.type === 'application/pdf' || paper.download_url.toLowerCase().includes('.pdf')) {
-          const url = window.URL.createObjectURL(blob)
-          const a = document.createElement('a')
-          a.href = url
-          a.download = filename
-          document.body.appendChild(a)
-          a.click()
-          window.URL.revokeObjectURL(url)
-          document.body.removeChild(a)
-        } else {
-          // If not a direct PDF, open in new tab
-          window.open(paper.download_url, '_blank')
-        }
-      } else {
-        // If fetch fails, try opening in new tab
-        window.open(paper.download_url, '_blank')
-      }
-    } catch (err) {
-      console.error('Failed to download paper:', err)
-      // Fallback: open in new tab
-      window.open(paper.download_url, '_blank')
-    }
-  }
+  const sourceColor =
+    paper.source?.toLowerCase() === 'pubmed'
+      ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/40'
+      : 'bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-400 border-violet-200 dark:border-violet-800/40'
 
   return (
-    <Card className="hover-lift">
-      <CardHeader>
-        <div className="flex justify-between items-start">
-          <div className="flex-1">
-            <CardTitle className="text-xl mb-2 line-clamp-2">
-              {paper.title}
-            </CardTitle>
-            <CardDescription className="text-base mb-4 line-clamp-3">
-              {paper.abstract}
-            </CardDescription>
+    <div className="group relative flex gap-3 rounded-2xl
+                    border border-slate-200 dark:border-slate-800
+                    bg-white dark:bg-slate-900
+                    hover:border-violet-200 dark:hover:border-violet-800/60
+                    hover:shadow-md hover:shadow-violet-500/6
+                    transition-all duration-200 overflow-hidden p-4 sm:p-5">
+
+      {/* Left accent bar — appears on hover */}
+      <div className="absolute left-0 top-0 bottom-0 w-[3px]
+                      bg-gradient-to-b from-violet-500 to-indigo-500
+                      opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
+
+      {/* Index badge */}
+      <div className="flex-shrink-0 w-8 h-8 rounded-xl mt-0.5
+                      bg-gradient-to-br from-slate-100 to-slate-50
+                      dark:from-slate-800 dark:to-slate-800/50
+                      border border-slate-200 dark:border-slate-700
+                      group-hover:from-violet-50 group-hover:to-indigo-50
+                      dark:group-hover:from-violet-900/30 dark:group-hover:to-indigo-900/30
+                      group-hover:border-violet-200 dark:group-hover:border-violet-800/40
+                      flex items-center justify-center
+                      text-xs font-bold text-slate-400 dark:text-slate-500
+                      group-hover:text-violet-500 dark:group-hover:text-violet-400
+                      transition-all duration-200">
+        {index}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 min-w-0">
+
+        {/* Title + source + link */}
+        <div className="flex items-start gap-2 mb-2">
+          <h3 className="flex-1 text-sm font-semibold text-slate-800 dark:text-slate-100 leading-snug
+                         group-hover:text-violet-700 dark:group-hover:text-violet-300 transition-colors">
+            {paper.title}
+          </h3>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            {paper.source && (
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${sourceColor}`}>
+                {paper.source}
+              </span>
+            )}
+            {paper.download_url && (
+              <a href={paper.download_url} target="_blank" rel="noopener noreferrer"
+                 title="Open paper"
+                 className="p-1.5 rounded-lg text-slate-300 dark:text-slate-600
+                            hover:text-violet-500 dark:hover:text-violet-400
+                            hover:bg-violet-50 dark:hover:bg-violet-900/20 transition-all">
+                <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5" />
+              </a>
+            )}
           </div>
-          <div className="ml-4 flex-shrink-0">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300">
-              {paper.source}
+        </div>
+
+        {/* Meta row */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 dark:text-slate-500 mb-2.5">
+          {paper.authors && paper.authors.length > 0 && (
+            <span className="font-medium text-slate-500 dark:text-slate-400">
+              {paper.authors.slice(0, 2).join(', ')}
+              {paper.authors.length > 2 && ` +${paper.authors.length - 2} more`}
             </span>
-          </div>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
-          {/* Metadata */}
-          <div className="flex flex-wrap gap-4 text-sm text-gray-600 dark:text-gray-300">
-            {paper.authors && paper.authors.length > 0 && (
-              <div className="flex items-center">
-                <span className="font-medium">Authors:</span>
-                <span className="ml-1">{paper.authors.slice(0, 3).join(', ')}</span>
-                {paper.authors.length > 3 && <span className="ml-1">+{paper.authors.length - 3} more</span>}
-              </div>
-            )}
-            {paper.year && (
-              <div className="flex items-center">
-                <CalendarIcon className="w-4 h-4 mr-1" />
-                {paper.year}
-              </div>
-            )}
-            {paper.doi && (
-              <div className="flex items-center">
-                <LinkIcon className="w-4 h-4 mr-1" />
-                DOI: {paper.doi}
-              </div>
-            )}
-          </div>
-
-          {/* Keywords */}
-          {paper.keywords && paper.keywords.length > 0 && (
-            <div className="flex items-center space-x-2">
-              <TagIcon className="w-4 h-4 text-gray-400" />
-              <div className="flex flex-wrap gap-2">
-                {paper.keywords.slice(0, 5).map((keyword, index) => (
-                  <span
-                    key={index}
-                    className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200"
-                  >
-                    {keyword}
-                  </span>
-                ))}
-                {paper.keywords.length > 5 && (
-                  <span className="text-xs text-gray-500">
-                    +{paper.keywords.length - 5} more
-                  </span>
-                )}
-              </div>
-            </div>
           )}
-
-          {/* Actions */}
-          <div className="flex space-x-3 pt-2">
-            {/* {paper.download_url && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleDownloadPaper}
-              >
-                <DocumentArrowDownIcon className="w-4 h-4 mr-2" />
-                Download PDF
-              </Button>
-            )} */}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => window.open(paper.download_url || '#', '_blank')}
-            >
-              <EyeIcon className="w-4 h-4 mr-2" />
-              View Details
-            </Button>
-          </div>
+          {paper.year && (
+            <span className="flex items-center gap-1">
+              <CalendarIcon className="w-3 h-3" />{paper.year}
+            </span>
+          )}
+          {paper.doi && (
+            <a href={`https://doi.org/${paper.doi}`} target="_blank" rel="noopener noreferrer"
+               className="flex items-center gap-1 truncate max-w-[180px]
+                          hover:text-violet-500 dark:hover:text-violet-400 transition-colors">
+              <LinkIcon className="w-3 h-3 shrink-0" />
+              <span className="truncate">{paper.doi}</span>
+            </a>
+          )}
         </div>
-      </CardContent>
-    </Card>
+
+        {/* Abstract */}
+        {paper.abstract && (
+          <>
+            <p className={`text-xs text-slate-500 dark:text-slate-400 leading-relaxed
+                           ${expanded ? '' : 'line-clamp-2'}`}>
+              {paper.abstract}
+            </p>
+            {paper.abstract.length > 180 && (
+              <button
+                onClick={() => setExpanded(v => !v)}
+                className="text-[11px] font-medium text-violet-500 dark:text-violet-400
+                           hover:text-violet-700 dark:hover:text-violet-300
+                           mt-1 mb-2 transition-colors"
+              >
+                {expanded ? '↑ Show less' : '↓ Read more'}
+              </button>
+            )}
+          </>
+        )}
+
+        {/* Keywords */}
+        {paper.keywords && paper.keywords.length > 0 && (
+          <div className="flex items-center gap-1.5 flex-wrap mt-2">
+            <TagIcon className="w-3 h-3 text-slate-300 dark:text-slate-600 shrink-0" />
+            {paper.keywords.slice(0, 5).map((kw, i) => (
+              <span key={i}
+                className="px-2 py-0.5 rounded-full text-[10px] font-medium
+                           bg-slate-100 dark:bg-slate-800
+                           text-slate-500 dark:text-slate-400
+                           border border-slate-200 dark:border-slate-700
+                           group-hover:bg-violet-50 dark:group-hover:bg-violet-900/20
+                           group-hover:border-violet-200 dark:group-hover:border-violet-800/30
+                           group-hover:text-violet-600 dark:group-hover:text-violet-400
+                           transition-all duration-200">
+                {kw}
+              </span>
+            ))}
+            {paper.keywords.length > 5 && (
+              <span className="text-[10px] text-slate-400">+{paper.keywords.length - 5}</span>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   )
 }

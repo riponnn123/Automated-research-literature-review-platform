@@ -11,11 +11,13 @@ import re
 import logging
 
 from app.models.schemas import (
-    SearchRequest, SearchResponse, SearchProgress, 
+    SearchRequest, SearchResponse, SearchProgress,
     ErrorResponse, SearchSource
 )
 from app.core.config import get_settings
 from app.services.search_service import SearchService
+from app.services.keyword_service import KeywordService
+from app.services.keyword_paper_map_service import KeywordPaperMapService
 from app.core.dependencies import get_sentence_model
 
 router = APIRouter()
@@ -48,24 +50,27 @@ async def _perform_search_with_progress(
     try:
         logger.info(f"Starting background search: {request.query}")
         
-        # Clear data folder
+        # Remove only the files that belong to THIS query so that other
+        # searches' CSVs and their embeddings/reports are preserved.
         search_progress_state = {
             "stage": 0,
             "sub_stage": 0,
-            "message": "Clearing previous data",
+            "message": "Clearing previous results for this query",
             "timestamp": time.time(),
             "status": "searching",
             "progress": 5
         }
-        
+
+        query_base = re.sub(r"[^a-zA-Z0-9]", "_", request.query)
         if os.path.exists(settings.DATA_FOLDER):
             for file in os.listdir(settings.DATA_FOLDER):
-                file_path = os.path.join(settings.DATA_FOLDER, file)
-                try:
-                    if os.path.isfile(file_path):
-                        os.unlink(file_path)
-                except Exception as e:
-                    logger.warning(f"Error clearing file {file_path}: {e}")
+                if file.startswith(query_base):
+                    file_path = os.path.join(settings.DATA_FOLDER, file)
+                    try:
+                        if os.path.isfile(file_path):
+                            os.unlink(file_path)
+                    except Exception as e:
+                        logger.warning(f"Error clearing file {file_path}: {e}")
         
         # Add delay to show progress
         await asyncio.sleep(0.5)
@@ -150,7 +155,39 @@ async def _perform_search_with_progress(
                 "progress": 0
             }
             return None, None
-        
+
+        # Run keyword analysis on the saved CSV
+        search_progress_state = {
+            "stage": 3,
+            "sub_stage": 1,
+            "message": "Analysing keywords from results",
+            "timestamp": time.time(),
+            "status": "searching",
+            "progress": 88
+        }
+        try:
+            keyword_service = KeywordService(settings)
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, keyword_service.analyze_csv, csv_path)
+        except Exception as kw_err:
+            logger.warning(f"Keyword analysis failed (non-fatal): {kw_err}")
+
+        # Build keyword → paper cross-reference map
+        search_progress_state = {
+            "stage": 3,
+            "sub_stage": 2,
+            "message": "Building keyword-paper cross-reference",
+            "timestamp": time.time(),
+            "status": "searching",
+            "progress": 95
+        }
+        try:
+            map_service = KeywordPaperMapService(settings)
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, map_service.build_map, csv_path)
+        except Exception as map_err:
+            logger.warning(f"Keyword-paper map failed (non-fatal): {map_err}")
+
         # Update progress
         search_progress_state = {
             "stage": 4,
@@ -160,7 +197,7 @@ async def _perform_search_with_progress(
             "status": "completed",
             "progress": 100
         }
-        
+
         return processed_results, csv_filename
         
     except Exception as e:

@@ -1,198 +1,248 @@
 # Research Rover
 
 ## Introduction
-Research Rover is a modern, AI-powered web application designed to help researchers and students efficiently discover, analyze, and interact with academic research papers. The application provides an intelligent interface for paper discovery, full-text extraction, semantic search, and AI-powered chat functionality, making research more efficient and insightful.
+Research Rover is a modern, AI-powered web application for discovering, analyzing, and interacting with academic research papers. It integrates multiple paper databases, NLP-based keyword analysis, semantic vector search, and LLM-powered chat — all through a clean, responsive UI.
+
+---
 
 ## Tech Stack
 
 ### Backend
-- **Python 3.11+**
-- **FastAPI**: Modern, fast web framework for building REST APIs
-- **Uvicorn**: ASGI server for FastAPI
-- **Pydantic**: Data validation and settings management
-- **Sentence Transformers**: AI embeddings for semantic search
-- **FAISS**: Vector similarity search and clustering
-- **Crawl4ai**: Advanced web scraping for full-text extraction
-- **BeautifulSoup4**: HTML parsing and content extraction
-- **Pandas**: Data manipulation and analysis
-- **Google Generative AI**: LLM integration for chat functionality
-- **Asyncio**: Asynchronous programming support
+| Library | Purpose |
+|---|---|
+| **Python 3.12** | Runtime |
+| **FastAPI 0.115** | REST API framework |
+| **Uvicorn** | ASGI server |
+| **Pydantic v2 + pydantic-settings** | Data validation & config management |
+| **Sentence Transformers** (`all-mpnet-base-v2`) | Semantic embeddings |
+| **FAISS** | Vector similarity search |
+| **HDBSCAN** | Density-based clustering for paper chunks |
+| **Google Generative AI (Gemini)** | LLM for chat responses |
+| **Groq (Llama 3.3 70B)** | Alternative free-tier LLM |
+| **LiteLLM** | Unified LLM gateway |
+| **Crawl4AI + Playwright** | Full-text extraction from paper URLs |
+| **BeautifulSoup4 + lxml** | HTML parsing |
+| **Pandas** | CSV data management |
+| **NLTK + scikit-learn + rank-bm25** | NLP keyword analysis |
+| **PyMuPDF** | PDF text extraction |
+| **aiohttp / httpx** | Async HTTP clients |
 
 ### Frontend
-- **React 18**: Modern UI library with hooks
-- **TypeScript**: Type-safe JavaScript development
-- **Vite**: Fast build tool and development server
-- **Tailwind CSS**: Utility-first CSS framework
-- **Shadcn/ui**: Modern component library
-- **Framer Motion**: Smooth animations and transitions
-- **React Router**: Client-side routing
-- **Lucide React**: Beautiful icon library
+| Library | Purpose |
+|---|---|
+| **React 19** | UI library |
+| **TypeScript** | Type-safe JavaScript |
+| **Vite 6** | Build tool & dev server |
+| **Tailwind CSS v3** | Utility-first styling |
+| **Shadcn/ui + Radix UI** | Accessible component library |
+| **Framer Motion** | Animations & transitions |
+| **React Router v7** | Client-side routing |
+| **Axios** | HTTP client |
+| **react-markdown + react-syntax-highlighter** | Markdown rendering in chat |
+| **Sonner** | Toast notifications |
+| **Lucide React** | Icon library |
+
+---
 
 ## Features
 
-### Currently Implemented
-- **Intelligent Paper Search**
-  - PubMed integration with advanced query optimization
-  - Real-time search progress tracking with step indicators
-  - Smart query enhancement (abbreviation expansion, typo correction)
-  - Comprehensive metadata extraction (DOI, authors, keywords, abstracts)
-  - Paginated results with client-side filtering
+### Paper Search
+- **Dual source support** — PubMed and CORE API with selectable source per query
+- Smart query optimization (abbreviation expansion, typo correction via `query_corrections`)
+- Year-range filtering
+- Real-time progress tracking (5-stage progress with percentage)
+- Paginated results with rich metadata (DOI, authors, abstract, keywords, download URL)
+- Results saved to CSV for reuse across sessions
 
-- **Full-Text Extraction & Processing**
-  - Automatic full-text extraction from paper URLs
-  - Clean JSON mapping storage (DOI → full-text content)
-  - Fallback to abstracts when full-text unavailable
-  - Enhanced content quality for better AI responses
+### NLP Keyword Analysis
+- Automatic keyword extraction from paper abstracts using NLTK + TF-IDF
+- Generates a `_keyword_report.json` sidecar file after every search
+- Builds a `_keyword_paper_map.json` cross-referencing keywords to paper titles/DOIs
 
-- **AI-Powered Semantic Search**
-  - Vector embeddings using Sentence Transformers (all-mpnet-base-v2)
-  - FAISS-based similarity search for fast retrieval
-  - Chunk-based processing for better context matching
-  - Support for both abstract and full-text embeddings
+### Semantic Search & Embeddings
+- Vector embeddings via Sentence Transformers (`all-mpnet-base-v2`)
+- FAISS index for fast similarity search
+- Chunk-based processing (512 tokens, 50-token overlap) for fine-grained retrieval
+- HDBSCAN clustering for paper grouping
+- Separate FAISS index and chunk-metadata JSON stored per query
 
-- **Intelligent Chat Interface**
-  - Query decomposition for complex research questions
-  - Multi-query semantic search with result deduplication
-  - Context-aware responses using Google Gemini
-  - Source citations with paper references
-  - Real-time streaming responses
+### AI Chat
+- Multi-query decomposition for complex research questions
+- Semantic retrieval over embedded paper chunks
+- Responses generated by Google Gemini or Groq (Llama 3.3 70B)
+- Source citations with paper references
+- Streaming responses
 
-- **Data Management**
-  - Clean CSV export without pollution (no Full_Text column)
-  - Separate JSON storage for full-text content
-  - Efficient file management and organization
-  - Background processing for large datasets
+### Analytics Dashboard
+- Year distribution chart
+- Source distribution (PubMed vs CORE)
+- Top authors by paper count
+- NLP-powered keyword analysis (falls back to CSV keywords if NLP report absent)
+- Keyword → paper cross-reference table
 
+### File Management
+- List, download, and delete CSV files
+- Clean CSV export (no full-text pollution)
+- Full-text stored separately in `_full_text_mapping.json`
+
+---
+
+## Setup
 
 ### Prerequisites
-- Python 3.11 or higher
-- Node.js 18+ (Latest LTS version recommended)
-- npm or yarn package manager
+- Python 3.12+
+- Node.js 18+ (LTS recommended)
+- `uv` package manager (recommended) or `pip`
 
-### API Configuration
-* Get [Google Gemini API Key](https://aistudio.google.com/apikey) - Required for AI chat functionality
-* Get [PubMed API Key](https://support.nlm.nih.gov/kbArticle/?pn=KA-05317) - Optional but recommended for higher rate limits
+### API Keys
+| Key | Where to get | Required |
+|---|---|---|
+| `GOOGLE_GENAI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | Yes (for Gemini chat) |
+| `CORE_API` | [CORE API](https://core.ac.uk/services/api) | Yes (for CORE search) |
+| `GROQ_API_KEY` | [Groq Console](https://console.groq.com) | Optional (free-tier LLM) |
+| `PUBMED_API_KEY` | [NCBI Account](https://www.ncbi.nlm.nih.gov/account/) | Optional (higher rate limits) |
+| `EMAIL` | Your email | Yes (required by NCBI ToS) |
 
-Configure environment variables in `backend_fastapi/.env`:
+### Environment Setup
+
 ```bash
-# Copy the example file
-cp backend_fastapi/.env.example backend_fastapi/.env
-
-# Edit the .env file with your API keys
-GOOGLE_GENAI_API_KEY="your_gemini_api_key_here"
-EMAIL="your_email@example.com"
-PUBMED_API_KEY="your_pubmed_api_key_here"
+# From the repo root
+cp backend/.env.example backend/.env
+# Edit backend/.env and fill in your keys
 ```
 
-### Installation
+### Backend
 
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/yourusername/Research-Rover.git
-   cd Research-Rover
-   ```
+```bash
+cd backend
 
-2. **Backend Setup (FastAPI)**
-   ```bash
-   cd backend
-   uv venv
-   
-   # Windows
-   .venv\Scripts\activate
-   # macOS/Linux
-   source .venv/bin/activate
-   
-   uv pip install -r requirements.txt
-   python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
-   ```
+# Create and activate virtual environment
+uv venv
 
-3. **Frontend Setup**
-   ```bash
-   cd frontend
-   npm install
-   npm run dev
-   ```
+# Windows
+.venv\Scripts\activate
+# macOS/Linux
+source .venv/bin/activate
 
-4. **Access the Application**
-   - Frontend: http://localhost:5173
-   - Backend API: http://localhost:8000
-   - API Documentation: http://localhost:8000/docs
+uv pip install -r requirements.txt
+
+# Start the server
+python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+### Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+### Access
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:5173 |
+| Backend API | http://localhost:8000 |
+| API Docs (Swagger) | http://localhost:8000/docs |
+
+---
+
 ## Usage Guide
 
-### 1. Searching Papers
-- Enter research keywords (e.g., "machine learning healthcare")
-- The system automatically optimizes queries (expands "ml" to "machine learning")
-- Monitor real-time search progress with step-by-step indicators
-- Browse paginated results with rich metadata
-- Export clean CSV files for offline analysis
+### 1. Search Papers
+- Enter a research topic (e.g., `"deep learning drug discovery"`)
+- Select source: **PubMed** or **CORE**
+- Optionally set year range and result count
+- Monitor progress through 5 stages in real time
+- Browse paginated results; export as CSV
 
-### 2. Creating Embeddings
-- After searching, create vector embeddings for semantic search
-- Full-text extraction automatically attempts to get complete paper content
-- Fallback to abstracts ensures all papers are processed
-- Progress tracking shows embedding generation status
+### 2. Generate Embeddings
+- Select a saved CSV file
+- Trigger embedding generation — full-text is extracted from paper URLs where available
+- Falls back to abstracts automatically
+- FAISS index is created and stored in `data/`
 
-### 3. AI-Powered Chat
-- Ask complex research questions about your collected papers
-- System decomposes queries into sub-questions for comprehensive answers
-- Get contextual responses with proper source citations
-- Real-time streaming responses for better user experience
+### 3. Chat with Papers
+- Select an embedded dataset
+- Ask research questions in natural language
+- The system decomposes queries, retrieves relevant chunks, and generates cited responses
 
-### 4. Data Management
-- Papers stored in clean CSV format (metadata only)
-- Full-text content stored separately in JSON mapping files
-- Efficient file organization in the `data/` directory
-- Background processing for large datasets
+### 4. View Analytics
+- Open the Analytics page and select a CSV file
+- Explore publication trends, top authors, keyword co-occurrence, and source breakdown
 
-## API Endpoints
+---
 
-### Search & Discovery
-- `POST /api/v1/search/`: Search for research papers
-- `GET /api/v1/search/progress`: Get current search progress
-- `GET /api/v1/files/list`: List available CSV files
-- `GET /api/v1/files/download/{filename}`: Download CSV files
+## API Reference
 
-### AI & Embeddings
-- `POST /api/v1/embeddings/{filename}`: Create vector embeddings
-- `GET /api/v1/embeddings/{filename}/status`: Check embedding status
-- `GET /api/v1/embeddings/progress`: Get embedding progress
-- `POST /api/v1/chat/`: AI chat with research papers
+### Search
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/v1/search/` | Search for papers |
+| `GET` | `/api/v1/search/` | Search (GET variant) |
+| `GET` | `/api/v1/search/progress` | Real-time search progress |
+
+### Files
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/v1/files/list` | List saved CSV files |
+| `GET` | `/api/v1/files/download/{filename}` | Download a CSV |
+| `DELETE` | `/api/v1/files/{filename}` | Delete a file |
+
+### Embeddings
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/v1/embeddings/{filename}` | Generate FAISS embeddings |
+| `GET` | `/api/v1/embeddings/{filename}/status` | Embedding status |
+| `GET` | `/api/v1/embeddings/progress` | Embedding progress |
+
+### Chat
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/api/v1/chat/` | Chat with embedded papers |
+
+### Analytics
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/v1/analytics/{filename}` | Full analytics for a CSV |
 
 ### System
-- `GET /`: Health check endpoint
-- `GET /health`: Detailed system health status
-- `GET /docs`: Interactive API documentation
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/` | Health check |
+| `GET` | `/health` | Detailed health status |
+| `GET` | `/docs` | Swagger UI |
 
-## Architecture
+---
 
-### Data Flow
-1. **Search**: PubMed API → Paper Metadata → CSV Storage
-2. **Full-Text**: URL Extraction → Web Scraping → JSON Mapping
-3. **Embeddings**: Text Processing → Vector Generation → FAISS Index
-4. **Chat**: Query → Semantic Search → LLM Processing → Response
+## Data Folder Structure
 
-### File Structure
 ```
 data/
-├── {query}.csv                           # Paper metadata
-├── {query}_full_text_mapping.json       # Full-text content
-├── {query}_paper_chunks_hdbscan.index   # FAISS vector index
+├── {query}.csv                              # Paper metadata
+├── {query}_keyword_report.json             # NLP keyword frequency report
+├── {query}_keyword_paper_map.json          # Keyword → papers cross-reference
+├── {query}_full_text_mapping.json          # DOI → full-text content
+├── {query}_paper_chunks_hdbscan.index      # FAISS vector index
 ├── {query}_paper_chunk_metadata_hdbscan.json  # Chunk metadata
 └── {query}_paper_data_doi_mapped_hdbscan.json # DOI mappings
 ```
 
+---
+
 ## Contributing
 1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+2. Create a feature branch (`git checkout -b feature/my-feature`)
+3. Commit your changes
+4. Push to the branch and open a Pull Request
 
 ## License
-This project is licensed under the MIT License - see the LICENSE file for details.
+This project is licensed under the MIT License.
 
 ## Acknowledgments
-- PubMed/NCBI for providing access to biomedical literature
-- Google for Gemini AI integration
-- Sentence Transformers for semantic embeddings
-- FastAPI community for excellent documentation
+- [NCBI / PubMed](https://pubmed.ncbi.nlm.nih.gov/) for biomedical literature access
+- [CORE](https://core.ac.uk/) for open-access research papers
+- [Google Gemini](https://deepmind.google/technologies/gemini/) for LLM integration
+- [Groq](https://groq.com/) for free-tier Llama inference
+- [Sentence Transformers](https://www.sbert.net/) for semantic embeddings
+- [FAISS](https://github.com/facebookresearch/faiss) for vector search

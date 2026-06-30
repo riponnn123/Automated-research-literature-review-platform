@@ -29,6 +29,59 @@ try:
 except ImportError as e:
     logging.warning(f"Could not import original embedding functions: {e}")
 
+# If the original helper functions are not available, provide local fallbacks
+if 'build_faiss_index' not in globals():
+    def build_faiss_index(vectors: np.ndarray):
+        try:
+            if vectors is None or len(vectors) == 0:
+                return None
+            # Ensure vectors are float32 and normalized for inner-product similarity
+            vecs = vectors.astype('float32')
+            try:
+                faiss.normalize_L2(vecs)
+            except Exception:
+                pass
+            dim = vecs.shape[1]
+            index = faiss.IndexFlatIP(dim)
+            index.add(vecs)
+            return index
+        except Exception as e:
+            logger.error(f"Failed to build faiss index: {e}")
+            return None
+
+if 'save_metadata_list' not in globals():
+    def save_metadata_list(metadata_list, path: str):
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(metadata_list, f, ensure_ascii=False, indent=2)
+            return True
+        except Exception as e:
+            logger.error(f"Failed to save metadata list to {path}: {e}")
+            return False
+
+if 'save_doi_mapped_json' not in globals():
+    def save_doi_mapped_json(all_chunk_metadata, path: str):
+        try:
+            doi_map = {}
+            for m in all_chunk_metadata:
+                doi = m.get('doi') or 'unknown'
+                doi_map.setdefault(doi, []).append(m)
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(doi_map, f, ensure_ascii=False, indent=2)
+            return True
+        except Exception as e:
+            logger.error(f"Failed to save DOI mapped JSON to {path}: {e}")
+            return False
+
+if 'load_data' not in globals():
+    def load_data(csv_path: str):
+        try:
+            df = pd.read_csv(csv_path)
+            return df
+        except Exception as e:
+            logger.error(f"Failed to load CSV data from {csv_path}: {e}")
+            raise
+
 logger = logging.getLogger("research_rover")
 
 class EmbeddingService:
@@ -51,7 +104,7 @@ class EmbeddingService:
         total_urls = 0
         
         # Run crawl4ai in executor to avoid async context issues
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         
         def extract_single_url(url, doi, title, abstract):
             """Extract full text from a single URL using requests + BeautifulSoup as fallback"""
@@ -59,45 +112,78 @@ class EmbeddingService:
                 import requests
                 from bs4 import BeautifulSoup
                 import time
-                
-                # Simple HTTP request approach as fallback
+                import xml.etree.ElementTree as ET
+                import re
+
+                # Headers for polite scraping
                 headers = {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
                 }
-                
+
+                # If the URL is a PubMed page, use NCBI E-utilities efetch to get the abstract reliably
+                if 'pubmed.ncbi.nlm.nih.gov' in url or 'ncbi.nlm.nih.gov' in url:
+                    # Attempt to extract PMID from URL
+                    m = re.search(r'/([0-9]+)(?:/|$)', url)
+                    pmid = m.group(1) if m else None
+                    if pmid:
+                        efetch_url = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi'
+                        params = {
+                            'db': 'pubmed',
+                            'id': pmid,
+                            'retmode': 'xml'
+                        }
+                        # include API key if provided in settings
+                        api_key = getattr(self.settings, 'NCBI_API_KEY', None)
+                        if api_key:
+                            params['api_key'] = api_key
+
+                        resp = requests.get(efetch_url, params=params, headers=headers, timeout=10)
+                        resp.raise_for_status()
+                        try:
+                            root = ET.fromstring(resp.content)
+                            abstract_texts = [el.text for el in root.findall('.//AbstractText') if el.text]
+                            full_text = ' '.join(abstract_texts).strip()
+                            full_text = ' '.join(full_text.split())
+                            if full_text:
+                                return full_text, len(full_text.split())
+                        except Exception:
+                            # fall back to HTML scraping if XML parse fails
+                            logger.debug(f"Failed to parse efetch XML for PMID {pmid}, falling back to HTML scrape")
+
+                # Simple HTTP request approach as fallback for other sites or if efetch didn't yield text
                 response = requests.get(url, headers=headers, timeout=10)
                 response.raise_for_status()
-                
+
                 soup = BeautifulSoup(response.content, 'html.parser')
-                
+
                 # Remove unwanted elements
                 for element in soup(['script', 'style', 'nav', 'header', 'footer', 'aside']):
                     element.decompose()
-                
+
                 # Try to find main content areas
                 content_selectors = [
-                    'article', '.article-content', '.paper-content', 
+                    'article', '.article-content', '.paper-content',
                     '.full-text', 'main', '.content', '.abstract',
                     '#abstract', '.abstract-content'
                 ]
-                
-                full_text = ""
+
+                full_text = ''
                 for selector in content_selectors:
                     elements = soup.select(selector)
                     if elements:
                         full_text = ' '.join([elem.get_text(strip=True) for elem in elements])
                         break
-                
+
                 # If no specific content found, get all text
                 if not full_text:
-                    full_text = soup.get_text(strip=True)
-                
+                    full_text = soup.get_text(separator=' ', strip=True)
+
                 # Clean up the text
                 full_text = ' '.join(full_text.split())  # Normalize whitespace
-                
+
                 if full_text and len(full_text.split()) > 100:
                     return full_text, len(full_text.split())
-                
+
                 return None, 0
                     
             except Exception as e:
@@ -219,7 +305,25 @@ class EmbeddingService:
         """
         Process data using JSON mapping for full text instead of modifying CSV
         """
-        from nltk.tokenize import sent_tokenize
+        # Ensure NLTK punkt tokenizer is available; attempt to download if missing.
+        try:
+            from nltk.tokenize import sent_tokenize
+        except Exception as e:
+            try:
+                import nltk
+                logger.info("NLTK tokenizer not found, attempting to download 'punkt' resource...")
+                nltk.download('punkt', quiet=True)
+                from nltk.tokenize import sent_tokenize
+                logger.info("NLTK 'punkt' resource downloaded successfully")
+            except Exception as e2:
+                logger.warning(f"Failed to import or download NLTK punkt: {e2}. Falling back to regex splitter")
+                import re
+                def sent_tokenize(text):
+                    if not text or not isinstance(text, str):
+                        return []
+                    sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if s.strip()]
+                    return sentences
+
         import hdbscan
         import numpy as np
         
@@ -300,6 +404,7 @@ class EmbeddingService:
                 metadata = {
                     "text": chunk_text,
                     "paperTitle": str(row.get('Title', '')),
+                    "download_url": str(row.get('Download_URL', '')),
                     "doi": doi,
                     "source": str(row.get('Source', '')),
                     "yearPublished": int(row.get('Year_Published', 0)) if pd.notna(row.get('Year_Published')) else 0,
@@ -382,87 +487,79 @@ class EmbeddingService:
         progress_state: Dict[str, Any]
     ):
         """
-        Create embeddings asynchronously with progress tracking
+        Create embeddings asynchronously with progress tracking,
+        using the simple pipeline defined in `features/embedding_and_indexing.py`.
         """
         start_time = time.time()
-        
+
         try:
-            # Update progress
+            # Update progress: loading model
             progress_state.update({
                 "stage": 1,
                 "message": "Loading embedding model",
                 "timestamp": time.time()
             })
-            
-            # Generate file paths
+
+            # Resolve paths for output files
             base_filename = os.path.basename(csv_path).replace(".csv", "")
             json_doi_mapped_path = os.path.join(
-                self.settings.DATA_FOLDER, 
+                self.settings.DATA_FOLDER,
                 f"{base_filename}_paper_data_doi_mapped_hdbscan.json"
             )
             metadata_path = os.path.join(
-                self.settings.DATA_FOLDER, 
+                self.settings.DATA_FOLDER,
                 f"{base_filename}_paper_chunk_metadata_hdbscan.json"
             )
             faiss_index_path = os.path.join(
-                self.settings.DATA_FOLDER, 
+                self.settings.DATA_FOLDER,
                 f"{base_filename}_paper_chunks_hdbscan.index"
             )
-            
-            # Update progress
+
+            # Step 1: load CSV via shared helper
             progress_state.update({
                 "stage": 2,
-                "message": "Processing data and generating embeddings",
+                "message": "Loading CSV data",
                 "timestamp": time.time()
             })
-            
-            # Extract full text from URLs using crawl4ai (same as original backend)
-            progress_state.update({
-                "stage": 1,
-                "message": "Extracting full text from paper URLs",
-                "timestamp": time.time()
-            })
-            
-            # Extract full text to JSON mapping (cleaner approach)
-            try:
-                logger.info("🔍 EXTRACTING FULL TEXT FROM URLs TO JSON MAPPING (cleaner approach)")
-                full_text_json_path = await self.extract_full_text_to_json(csv_path)
-            except Exception as e:
-                logger.warning(f"Full text extraction failed: {e}, will use abstracts during processing")
-                full_text_json_path = None
-            
-            # Update progress
+
+            df = load_data(csv_path)
+
+            # Step 2: build an embed_fn that wraps the sentence transformer model
+            def embed_fn(text: str):
+                if not isinstance(text, str):
+                    text_local = "" if text is None else str(text)
+                else:
+                    text_local = text
+                # SentenceTransformer returns a numpy array; ensure float32
+                emb = self.sentence_model.encode([text_local], show_progress_bar=False)[0]
+                return emb.astype("float32")
+
             progress_state.update({
                 "stage": 2,
-                "message": "Processing data and generating embeddings",
+                "message": "Generating embeddings and metadata",
                 "timestamp": time.time()
             })
-            
-            # Process data and generate vectors using JSON mapping
-            loop = asyncio.get_event_loop()
-            all_vectors, all_chunk_metadata = await loop.run_in_executor(
-                None,
-                self.process_data_with_json_mapping,
-                csv_path,
-                full_text_json_path,
-                self.sentence_model
-            )
-            
-            if all_vectors is None or all_chunk_metadata is None:
+
+            # Step 3: generate vectors and metadata using the feature module
+            vectors, metadata_list = process_data_generate_vectors_and_metadata(df, embed_fn)
+
+            if vectors is None or len(vectors) == 0:
                 progress_state.update({
                     "stage": -1,
-                    "message": "Failed to process data",
+                    "message": "No vectors generated from data",
                     "timestamp": time.time()
                 })
+                logger.error("No vectors generated from data; aborting embedding creation.")
                 return
-            
-            # Build FAISS index
+
+            # Step 4: build FAISS index
+            loop = asyncio.get_running_loop()
             faiss_index = await loop.run_in_executor(
                 None,
                 build_faiss_index,
-                all_vectors
+                vectors
             )
-            
+
             if faiss_index is None:
                 progress_state.update({
                     "stage": -1,
@@ -470,51 +567,49 @@ class EmbeddingService:
                     "timestamp": time.time()
                 })
                 return
-            
-            # Save files
+
+            # Step 5: save FAISS index and metadata files
             try:
-                # Save FAISS index
                 await loop.run_in_executor(
                     None,
                     faiss.write_index,
                     faiss_index,
                     faiss_index_path
                 )
-                
-                # Save metadata
+
                 await loop.run_in_executor(
                     None,
                     save_metadata_list,
-                    all_chunk_metadata,
+                    metadata_list,
                     metadata_path
                 )
-                
-                # Save DOI mapped JSON
+
                 await loop.run_in_executor(
                     None,
                     save_doi_mapped_json,
-                    all_chunk_metadata,
+                    metadata_list,
                     json_doi_mapped_path
                 )
-                
+
             except Exception as e:
                 progress_state.update({
                     "stage": -1,
                     "message": f"Failed to save files: {str(e)}",
                     "timestamp": time.time()
                 })
+                logger.error(f"Failed to save embedding artefacts: {e}")
                 return
-            
-            # Update progress - complete
+
+            # Done
             end_time = time.time()
             progress_state.update({
                 "stage": 3,
                 "message": f"Embeddings created successfully in {end_time - start_time:.2f} seconds",
                 "timestamp": time.time()
             })
-            
+
             logger.info(f"Embeddings created successfully for {csv_path} in {end_time - start_time:.2f} seconds")
-            
+
         except Exception as e:
             logger.error(f"Error creating embeddings: {e}")
             progress_state.update({
@@ -525,10 +620,11 @@ class EmbeddingService:
     
     def create_embeddings_sync(self, csv_path: str) -> bool:
         """
-        Create embeddings synchronously (for testing or direct calls)
+        Create embeddings synchronously (for testing or direct calls),
+        using the simple pipeline defined in `features/embedding_and_indexing.py`.
         """
         try:
-            # Generate file paths
+            # Resolve output paths
             base_filename = os.path.basename(csv_path).replace(".csv", "")
             json_doi_mapped_path = os.path.join(
                 self.settings.DATA_FOLDER, 
@@ -543,34 +639,35 @@ class EmbeddingService:
                 f"{base_filename}_paper_chunks_hdbscan.index"
             )
             
-            # Extract full text to JSON mapping
-            try:
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                full_text_json_path = loop.run_until_complete(self.extract_full_text_to_json(csv_path))
-                loop.close()
-            except Exception as e:
-                logger.warning(f"Full text extraction failed: {e}, will use abstracts during processing")
-                full_text_json_path = None
-            
-            # Process data and generate vectors using JSON mapping
-            all_vectors, all_chunk_metadata = self.process_data_with_json_mapping(
-                csv_path, full_text_json_path, self.sentence_model
-            )
-            
-            if all_vectors is None or all_chunk_metadata is None:
+            # Load data
+            df = load_data(csv_path)
+
+            # Embed function using sentence transformer
+            def embed_fn(text: str):
+                if not isinstance(text, str):
+                    text_local = "" if text is None else str(text)
+                else:
+                    text_local = text
+                emb = self.sentence_model.encode([text_local], show_progress_bar=False)[0]
+                return emb.astype("float32")
+
+            # Generate vectors and metadata
+            vectors, metadata_list = process_data_generate_vectors_and_metadata(df, embed_fn)
+
+            if vectors is None or len(vectors) == 0:
+                logger.error("No vectors generated from data; aborting embedding creation.")
                 return False
             
             # Build FAISS index
-            faiss_index = build_faiss_index(all_vectors)
+            faiss_index = build_faiss_index(vectors)
             
             if faiss_index is None:
                 return False
             
             # Save files
             faiss.write_index(faiss_index, faiss_index_path)
-            save_metadata_list(all_chunk_metadata, metadata_path)
-            save_doi_mapped_json(all_chunk_metadata, json_doi_mapped_path)
+            save_metadata_list(metadata_list, metadata_path)
+            save_doi_mapped_json(metadata_list, json_doi_mapped_path)
             
             return True
             

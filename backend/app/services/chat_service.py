@@ -9,9 +9,11 @@ import asyncio
 import sys
 from typing import List, Dict, Any, Optional
 import logging
+import numpy as np
 
 from app.models.schemas import ChatResponse
 from app.core.config import Settings
+import google.generativeai as genai
 
 # Import original functions
 sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'backend'))
@@ -21,6 +23,60 @@ try:
     from utils.result_processor import get_context_from_result
 except ImportError as e:
     logging.warning(f"Could not import original chat functions: {e}")
+
+# Fallback implementations when original utilities are unavailable
+if 'search_faiss' not in globals():
+    def search_faiss(query: str, sentence_model, faiss_index, all_chunk_metadata, k: int = 5):
+        """Simple FAISS search fallback: encode query, search index, map metadata."""
+        try:
+            q_vec = sentence_model.encode([query], show_progress_bar=False)
+            q_vec = np.array(q_vec).astype('float32')
+            try:
+                faiss.normalize_L2(q_vec)
+            except Exception:
+                pass
+            distances, indices = faiss_index.search(q_vec, k)
+            results = []
+            for dist, idx in zip(distances[0], indices[0]):
+                if idx < 0 or idx >= len(all_chunk_metadata):
+                    continue
+                meta = all_chunk_metadata[idx]
+                res = {
+                    'text': meta.get('text', ''),
+                    'doi': meta.get('doi', 'Unknown DOI'),
+                    'paperTitle': meta.get('paperTitle', ''),
+                    'chunk_id': f"{meta.get('doi','unknown')}_{meta.get('chunk_index_in_doc', idx)}",
+                    'distance': float(dist),
+                    'download_url': meta.get('download_url', '')
+                }
+                results.append(res)
+            return results
+        except Exception as e:
+            logger.error(f"Fallback search_faiss failed: {e}")
+            return []
+
+if 'get_context_from_result' not in globals():
+    def get_context_from_result(search_results, filename: str):
+        """Simple context builder fallback: concatenate top results into context string and return titles/urls."""
+        try:
+            # Build context by joining top result texts
+            top_results = search_results[:10]
+            parts = []
+            titles = []
+            urls = []
+            for r in top_results:
+                text = r.get('text') or ''
+                title = r.get('paperTitle') or r.get('title') or 'Unknown Title'
+                url = r.get('download_url') or ''
+                parts.append(f"Title: {title}\n{ text[:1000] }")
+                titles.append(title)
+                urls.append(url)
+
+            llm_context_string = '\n\n'.join(parts)
+            return llm_context_string, titles, urls
+        except Exception as e:
+            logger.error(f"Fallback get_context_from_result failed: {e}")
+            return "", [], []
 
 logger = logging.getLogger("research_rover")
 
@@ -37,6 +93,9 @@ class ChatService:
         Generate AI response based on paper context or general knowledge if embeddings don't exist
         """
         try:
+            # If no LLM is configured at all, we will provide a retrieval-only answer
+            llm_available = self.llm is not None
+
             # Get file paths
             base_filename = filename.replace(".csv", "")
             faiss_index_path = os.path.join(
@@ -50,9 +109,17 @@ class ChatService:
             
             # Check if embedding files exist
             if not os.path.exists(faiss_index_path) or not os.path.exists(metadata_path):
-                logger.info("Embeddings not found. Providing general response without paper context.")
-                # Generate response without paper context
-                response_text = await self._generate_general_response(query)
+                logger.info("Embeddings not found.")
+                if llm_available:
+                    # Generate response without paper context via LLM
+                    response_text = await self._generate_general_response(query)
+                else:
+                    # Pure fallback: no LLM and no embeddings
+                    response_text = (
+                        "No embeddings are available for this file and no LLM is configured. "
+                        "Please create embeddings first from the Search page, or configure an LLM API key "
+                        "if you want natural-language answers. For now, I cannot answer this question."
+                    )
                 return ChatResponse(
                     response=response_text,
                     sources=[],
@@ -75,7 +142,7 @@ class ChatService:
             for sub_q in sub_queries:
                 try:
                     # Call search function (matching original backend)
-                    loop = asyncio.get_event_loop()
+                    loop = asyncio.get_running_loop()
                     results = await loop.run_in_executor(
                         None,
                         search_faiss,
@@ -122,20 +189,50 @@ class ChatService:
                     query=query
                 )
             
-            if search_results:
-                logger.info(f"Search results found: {len(search_results)}")
-                # Process Search Results and Prepare Context (matching original backend)
-                llm_context_string, final_paper_titles, final_download_urls = get_context_from_result(search_results, filename)
-                
+            logger.info(f"Search results found: {len(search_results)}")
+            # Process Search Results and Prepare Context
+            llm_context_string, final_paper_titles, final_download_urls = get_context_from_result(search_results, filename)
+
+            # Collect chunk text snippets aligned with each source
+            chunk_previews = [
+                r.get("text", "")[:300] for r in search_results[:len(final_paper_titles)]
+            ]
+
+            if llm_available:
                 # Generate AI response using original backend prompt
                 response_text = await self._generate_ai_response_original(query, llm_context_string)
-                
-                # Return response in original format
-                return ChatResponse(
-                    response=response_text,
-                    sources=self._create_sources_from_papers(final_paper_titles, final_download_urls),
-                    query=query
-                )
+            else:
+                # Retrieval-only fallback: return concatenated context excerpts
+                logger.info("LLM is not configured; returning retrieval-only answer based on top matching chunks.")
+                preview_parts = []
+                for i, (title, url) in enumerate(zip(final_paper_titles, final_download_urls)):
+                    if not title and not url:
+                        continue
+                    snippet = chunk_previews[i] if i < len(chunk_previews) else ""
+                    if len(snippet) == 300:
+                        snippet += "..."
+                    preview_parts.append(
+                        f"[{i+1}] {title or 'Unknown title'}\nURL: {url or 'N/A'}\nSnippet: {snippet}"
+                    )
+                if preview_parts:
+                    response_text = (
+                        "No LLM is configured, so I cannot generate a full natural-language summary.\n\n"
+                        "Here are the most relevant passages from your papers:\n\n" +
+                        "\n\n".join(preview_parts)
+                    )
+                else:
+                    response_text = (
+                        "No LLM is configured. I found relevant chunks in your papers but could not format them."
+                    )
+
+            # Return response in original format
+            return ChatResponse(
+                response=response_text,
+                sources=self._create_sources_from_papers(
+                    final_paper_titles, final_download_urls, chunk_previews
+                ),
+                query=query
+            )
             
         except Exception as e:
             logger.error(f"Error generating chat response: {e}")
@@ -165,26 +262,50 @@ User query: {query}
 Output:"""
             
             logger.info(f"Decomposing query: {query}")
-            
+
+            if not self.llm:
+                logger.warning("LLM not configured; skipping decomposition.")
+                return [query]
+
+            # Skip the LLM call for short, single-topic queries to preserve
+            # free-tier quota (every decomposition costs 1 request/minute).
+            if len(query.strip().split()) <= 8:
+                logger.info("Short query — skipping decomposition to save API quota.")
+                return [query]
+
             try:
-                loop = asyncio.get_event_loop()
-                decomposition_response = await loop.run_in_executor(
-                    None,
-                    lambda: self.llm.generate_content(decomposition_prompt)
-                )
-                
-                # Parse response (matching original backend logic)
+                loop = asyncio.get_running_loop()
+                try:
+                    genai_resp = await loop.run_in_executor(
+                        None,
+                        lambda: self.llm.generate_content(decomposition_prompt)
+                    )
+                except Exception as ex:
+                    err = str(ex)
+                    if '429' in err or 'quota' in err.lower() or 'rate' in err.lower():
+                        logger.warning(f"Decomposition rate-limited; using original query: {ex}")
+                    else:
+                        logger.error(f"Decomposition failed: {ex}")
+                    return [query]
+
+                # Parse response consistent with GenerativeModel.generate_content
                 response_text = ""
-                if hasattr(decomposition_response, 'text'):
-                    response_text = decomposition_response.text
-                elif hasattr(decomposition_response, 'parts') and decomposition_response.parts:
-                    response_text = decomposition_response.parts[0].text
-                else:
-                    logger.warning(f"Unexpected LLM response structure for decomposition: {decomposition_response}")
+                try:
+                    if hasattr(genai_resp, 'text') and genai_resp.text:
+                        response_text = genai_resp.text
+                    elif hasattr(genai_resp, 'parts') and genai_resp.parts:
+                        response_text = genai_resp.parts[0].text
+                    else:
+                        # fallback to string representation
+                        response_text = str(genai_resp)
+                except Exception as e:
+                    logger.warning(f"Error parsing decomposition response: {e}")
+                    response_text = ""
                 
+                sub_queries = []
                 if response_text:
                     sub_queries = [q.strip() for q in response_text.split('\n') if q.strip()]
-                
+
                 if not sub_queries:  # Fallback if decomposition fails or returns empty
                     logger.warning("Query decomposition returned empty, using original query.")
                     sub_queries = [query]
@@ -259,20 +380,57 @@ Answer (Paraphrased text based *only* on the context above. **Address sub-questi
 """
             
             logger.info("Sending prompt to LLM.")
-            loop = asyncio.get_event_loop()
-            llm_response = await loop.run_in_executor(
-                None,
-                lambda: self.llm.generate_content(llm_prompt)
-            )
-            
-            # Parse response (matching original backend logic)
-            if hasattr(llm_response, 'text'):
-                response_text = llm_response.text
-            elif hasattr(llm_response, 'parts') and llm_response.parts:
-                response_text = llm_response.parts[0].text
-            else:
-                logger.error(f"Unexpected LLM response structure: {llm_response}")
-                response_text = "Error: Could not parse LLM response."
+
+            if not self.llm:
+                logger.error("LLM model is not configured; cannot generate AI response.")
+                return "LLM is not configured. Please set up Google GenAI API key and model."
+            loop = asyncio.get_running_loop()
+            genai_resp = None
+            # Retry up to 3 times with increasing delays when rate-limited
+            for attempt in range(3):
+                try:
+                    genai_resp = await loop.run_in_executor(
+                        None,
+                        lambda: self.llm.generate_content(llm_prompt)
+                    )
+                    break  # success
+                except Exception as ex:
+                    err = str(ex)
+                    if '429' in err or 'quota' in err.lower() or 'rate' in err.lower():
+                        if attempt < 2:
+                            wait = 15 * (attempt + 1)   # 15 s, then 30 s
+                            logger.warning(
+                                f"Rate-limited (attempt {attempt+1}/3). "
+                                f"Retrying in {wait}s…"
+                            )
+                            await asyncio.sleep(wait)
+                        else:
+                            logger.warning(f"Rate-limited after 3 attempts: {ex}")
+                            return (
+                                "The AI service is currently rate-limited on the free tier. "
+                                "Please wait a minute and try again, or upgrade your Google AI API plan."
+                            )
+                    else:
+                        logger.error(f"LLM generation failed: {ex}")
+                        return "I encountered an error while generating a response. Please try again."
+            if genai_resp is None:
+                return (
+                    "The AI service is currently rate-limited on the free tier. "
+                    "Please wait a minute and try again."
+                )
+
+            # Parse response from GenerativeModel.generate_content
+            response_text = ""
+            try:
+                if hasattr(genai_resp, 'text') and genai_resp.text:
+                    response_text = genai_resp.text
+                elif hasattr(genai_resp, 'parts') and genai_resp.parts:
+                    response_text = genai_resp.parts[0].text
+                else:
+                    response_text = str(genai_resp)
+            except Exception as e:
+                logger.error(f"Error parsing LLM response: {e}")
+                response_text = f"Error parsing LLM response: {e}"
             
             logger.info("LLM response received.")
             return response_text.strip()
@@ -294,41 +452,85 @@ User Question: {query}
 Please provide a comprehensive and accurate answer. If this is a research-specific question, you can mention that more detailed information could be available once research papers are indexed and embeddings are created.
 """
             
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                lambda: self.llm.generate_content(prompt)
-            )
-            
-            if response and response.text:
-                return response.text.strip()
-            else:
-                return "I apologize, but I couldn't generate a response at this time. Please try again or create embeddings from your research papers for more detailed answers."
+            if not self.llm:
+                logger.error("LLM model is not configured; cannot generate general response.")
+                return "LLM is not configured. Please set up Google GenAI API key and model."
+
+            loop = asyncio.get_running_loop()
+            genai_resp = None
+            for attempt in range(3):
+                try:
+                    genai_resp = await loop.run_in_executor(
+                        None,
+                        lambda: self.llm.generate_content(prompt)
+                    )
+                    break
+                except Exception as ex:
+                    err = str(ex)
+                    if '429' in err or 'quota' in err.lower() or 'rate' in err.lower():
+                        if attempt < 2:
+                            wait = 15 * (attempt + 1)
+                            logger.warning(
+                                f"Rate-limited (attempt {attempt+1}/3). "
+                                f"Retrying in {wait}s…"
+                            )
+                            await asyncio.sleep(wait)
+                        else:
+                            logger.warning(f"Rate-limited after 3 attempts: {ex}")
+                            return (
+                                "The AI service is currently rate-limited on the free tier. "
+                                "Please wait a minute and try again, or upgrade your Google AI API plan."
+                            )
+                    else:
+                        logger.error(f"General generation failed: {ex}")
+                        return "I apologize, but I couldn't generate a response at this time. Please try again."
+            if genai_resp is None:
+                return (
+                    "The AI service is currently rate-limited on the free tier. "
+                    "Please wait a minute and try again."
+                )
+
+            # Parse response from GenerativeModel.generate_content
+            try:
+                if hasattr(genai_resp, 'text') and genai_resp.text:
+                    return genai_resp.text.strip()
+                elif hasattr(genai_resp, 'parts') and genai_resp.parts:
+                    return genai_resp.parts[0].text.strip()
+                else:
+                    return str(genai_resp).strip()
+            except Exception as e:
+                logger.error(f"Error parsing general generation response: {e}")
+                return "I encountered an error while processing your question. Please try again later."
                 
         except Exception as e:
             logger.error(f"Error generating general response: {e}")
             return "I encountered an error while processing your question. Please try again later."
     
-    def _create_sources_from_papers(self, paper_titles: List[str], download_urls: List[str]) -> List[Dict[str, Any]]:
-        """
-        Create sources from paper titles and URLs (matching original backend format)
-        """
+    def _create_sources_from_papers(
+        self,
+        paper_titles: List[str],
+        download_urls: List[str],
+        chunk_previews: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Create sources from paper titles, URLs, and retrieved chunk text."""
         sources = []
-        
         try:
             for i, (title, url) in enumerate(zip(paper_titles, download_urls)):
-                source = {
+                preview = ""
+                if chunk_previews and i < len(chunk_previews):
+                    preview = chunk_previews[i]
+                # Fall back to title excerpt only if no chunk text available
+                if not preview:
+                    preview = (title[:200] + "…") if len(title) > 200 else title
+                sources.append({
                     "id": i + 1,
                     "type": "research_paper",
                     "title": title,
                     "url": url,
-                    "content_preview": title[:200] + "..." if len(title) > 200 else title
-                }
-                sources.append(source)
-                
+                    "content_preview": preview,
+                })
         except Exception as e:
             logger.warning(f"Error creating sources: {e}")
-        
         return sources
     
     def _extract_sources(self, contexts: List[str]) -> List[Dict[str, Any]]:

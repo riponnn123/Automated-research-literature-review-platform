@@ -21,15 +21,23 @@ class Settings(BaseSettings):
     # Model Configuration
     EMBEDDING_MODEL: str = 'all-mpnet-base-v2'
     
-    # API Keys (from environment variables)
+    # API Keys — loaded from .env file, no hardcoded defaults
     GOOGLE_GENAI_API_KEY: str = ""
-    EMAIL: str = "user@example.com"
+    EMAIL: str = ""
     PUBMED_API_KEY: str = ""
+    CORE_API: str = ""
+    GOOGLE_GENAI_MODEL: str | None = None
+
+    # Groq — free tier: 30 req/min, 14 400 req/day, Llama 3.3 70B
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
     
     # Search Configuration
     DEFAULT_MAX_RESULTS: int = 10
     DEFAULT_PER_PAGE: int = 10
     MAX_PER_PAGE: int = 100
+    # CORE API page size for pagination (smaller sizes reduce load on CORE)
+    CORE_PAGE_SIZE: int = 25
     
     # File Configuration
     MAX_FILE_SIZE: int = 100 * 1024 * 1024  # 100MB

@@ -1,1 +1,0 @@
-# Research Rover FastAPI Application

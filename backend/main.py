@@ -14,7 +14,7 @@ from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.dependencies import get_sentence_model, get_llm_instance
-from app.api.routes import search, chat, files, embeddings
+from app.api.routes import search, chat, files, embeddings, analytics
 from app.core.logging import setup_logging
 
 # Setup logging
@@ -33,11 +33,27 @@ async def lifespan(app: FastAPI):
     
     # Create data directory
     os.makedirs(settings.DATA_FOLDER, exist_ok=True)
+    # # Ensure NLTK punkt tokenizer is available (download if missing)
+    # try:
+    #     import nltk
+    #     try:
+    #         nltk.data.find('tokenizers/punkt')
+    #         logger.info("NLTK 'punkt' tokenizer already available")
+    #     except LookupError:
+    #         logger.info("NLTK 'punkt' tokenizer not found, attempting download...")
+    #         try:
+    #             nltk.download('punkt', quiet=True)
+    #             logger.info("NLTK 'punkt' downloaded successfully")
+    #         except Exception as _:
+    #             logger.warning("Failed to download NLTK 'punkt' at startup; falling back to runtime download")
+    # except Exception:
+    #     logger.debug("NLTK not installed or import failed; skip punkt predownload")
     
     logger.info("Research Rover API started successfully")
-    yield
-    
-    logger.info("Shutting down Research Rover API...")
+    try:
+        yield
+    finally:
+        logger.info("Shutting down Research Rover API...")
 
 # Create FastAPI app
 app = FastAPI(
@@ -53,7 +69,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # Configure appropriately for production
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -63,6 +79,7 @@ app.include_router(search.router, prefix="/api/v1/search", tags=["search"])
 app.include_router(chat.router, prefix="/api/v1/chat", tags=["chat"])
 app.include_router(files.router, prefix="/api/v1/files", tags=["files"])
 app.include_router(embeddings.router, prefix="/api/v1/embeddings", tags=["embeddings"])
+app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["analytics"])
 
 @app.get("/")
 async def root():

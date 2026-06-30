@@ -1,3 +1,19 @@
 secrets.txt
 .env
-frontend/node_modules
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+*.egg-info/
+
+# Node
+frontend/node_modules/
+
+# Logs & generated output
+*.log
+*.json.bak
+
+# Data
+data/

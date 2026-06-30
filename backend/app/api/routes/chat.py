@@ -31,11 +31,8 @@ async def chat_with_papers(
     try:
         if not request.message:
             raise HTTPException(status_code=400, detail="Message parameter is required")
-        
-        if llm is None:
-            raise HTTPException(status_code=500, detail="LLM instance is not initialized")
-        
-        # Initialize chat service
+
+        # Initialize chat service (LLM may be None; service has fallbacks)
         chat_service = ChatService(settings, sentence_model, llm)
         
         # Generate response
@@ -65,11 +62,8 @@ async def chat_with_papers_body(
         
         if not request.filename:
             raise HTTPException(status_code=400, detail="Filename parameter is required")
-        
-        if llm is None:
-            raise HTTPException(status_code=500, detail="LLM instance is not initialized")
-        
-        # Initialize chat service
+
+        # Initialize chat service (LLM may be None; service has fallbacks)
         chat_service = ChatService(settings, sentence_model, llm)
         
         # Generate response
