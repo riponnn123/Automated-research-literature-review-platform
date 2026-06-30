@@ -1,4 +1,4 @@
-# Research Rover
+# Automated Research Literature Review Platform
 
 ## Introduction
 Research Rover is a modern, AI-powered web application for discovering, analyzing, and interacting with academic research papers. It integrates multiple paper databases, NLP-based keyword analysis, semantic vector search, and LLM-powered chat — all through a clean, responsive UI.
